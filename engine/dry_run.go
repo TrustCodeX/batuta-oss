@@ -119,6 +119,20 @@ func (a *api) dryRun(w http.ResponseWriter, r *http.Request) error {
 						if err = schemaViolation(step.OutputSchema, result.Output); err != nil {
 							return problem(400, err.Error())
 						}
+						var kind string
+						switch task.Type {
+						case "AGENT":
+							kind = "agent"
+						case "HUMAN":
+							kind = "human"
+						}
+						if kind != "" && run.participatesInDecisionJoin(task.Ref, kind) {
+							outcome, _ := result.Output["decision"].(string)
+							if !validDecisionOutcome(kind, outcome) {
+								return problem(400, "informe output.decision válido no mock de "+task.Ref)
+							}
+							task.Decision = &Decision{Kind: kind, Outcome: outcome, Actor: "mock"}
+						}
 						task.finish("COMPLETED", result.Output, "mock", now)
 					case "FAILED", "TIMED_OUT":
 						temporary.fail(run, task, step, result.Status, result.Reason, now)

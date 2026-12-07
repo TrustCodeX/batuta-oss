@@ -613,7 +613,10 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 			if reason == "" {
 				reason = "falha reportada"
 			}
-			if actor.Role == approvalClientRole {
+			if t.Type == "HUMAN" && run.participatesInDecisionJoin(t.Ref, "human") {
+				t.finish("COMPLETED", output, "", now)
+				run.note(now, t.Ref+" · rejeitada para decisão conjunta")
+			} else if actor.Role == approvalClientRole {
 				t.finish("FAILED", output, reason, now)
 				run.note(now, t.Ref+" · "+reason)
 			} else {
@@ -645,8 +648,8 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 			}
 			if status != "COMPLETED" || t.Status == "COMPLETED" {
 				t.Decision = &Decision{Kind: "human", Outcome: outcome, Actor: actor.actorLabel()}
+				s.auditTaskDecision(actor.Method, action, run, t, now)
 			}
-			s.audit(actor, action, "task", t.ID, run.ID)
 		}
 		s.advance(run, now)
 		return nil

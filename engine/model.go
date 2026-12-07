@@ -16,6 +16,7 @@ import (
 type Object = map[string]any
 
 type Step struct {
+	DecisionJoin    *DecisionJoin `json:"decisionJoin,omitempty"`
 	Signal          string        `json:"signal,omitempty"`
 	AsyncComplete   bool          `json:"asyncComplete,omitempty"`
 	InputSchema     *SchemaSpec   `json:"inputSchema,omitempty"`
@@ -101,6 +102,7 @@ type Decision struct {
 	Kind    string `json:"kind"`
 	Outcome string `json:"outcome"`
 	Actor   string `json:"actor"`
+	Policy  string `json:"policy,omitempty"`
 }
 
 type Task struct {
@@ -195,7 +197,7 @@ type Trigger struct {
 
 var validEventName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 var validName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$`)
-var validTypes = map[string]bool{"WORKER": true, "AGENT": true, "WAIT": true, "HUMAN": true, "EVENT": true, "SUB_WORKFLOW": true, "JOIN": true, "SET": true, "TERMINATE": true, "SET_VARIABLE": true, "SWITCH": true, "NOOP": true, "START_WORKFLOW": true, "DYNAMIC": true, "INLINE": true, "JSON_JQ_TRANSFORM": true, "JSON_LOGIC": true, "DO_WHILE": true, "FORK_JOIN_DYNAMIC": true, "EXCLUSIVE_JOIN": true, "HTTP": true, "PUBLISH_EVENT": true, "NATS_PUBLISH": true, "YIELD": true, "WAIT_SIGNAL": true, "KAFKA_PUBLISH": true}
+var validTypes = map[string]bool{"WORKER": true, "AGENT": true, "DECISION_JOIN": true, "WAIT": true, "HUMAN": true, "EVENT": true, "SUB_WORKFLOW": true, "JOIN": true, "SET": true, "TERMINATE": true, "SET_VARIABLE": true, "SWITCH": true, "NOOP": true, "START_WORKFLOW": true, "DYNAMIC": true, "INLINE": true, "JSON_JQ_TRANSFORM": true, "JSON_LOGIC": true, "DO_WHILE": true, "FORK_JOIN_DYNAMIC": true, "EXCLUSIVE_JOIN": true, "HTTP": true, "PUBLISH_EVENT": true, "NATS_PUBLISH": true, "YIELD": true, "WAIT_SIGNAL": true, "KAFKA_PUBLISH": true}
 
 const maxWorkflowSteps = 2000
 const maxLayoutPosition = 2_000_000
@@ -279,6 +281,11 @@ func validateGraph(d Definition, depth int, budget *int) error {
 			return fmt.Errorf("referência obrigatória inválida em %s", s.ID)
 		}
 		steps[s.ID] = s
+	}
+	for _, step := range d.Steps {
+		if err := validateDecisionJoin(step, steps); err != nil {
+			return err
+		}
 	}
 	for ref, position := range d.Layout {
 		if _, exists := steps[ref]; !exists || position.X < 0 || position.Y < 0 || position.X > maxLayoutPosition || position.Y > maxLayoutPosition {
@@ -371,7 +378,7 @@ func (r *Run) context() Object {
 func taskContext(t *Task) Object {
 	context := Object{"output": t.Output, "input": t.Input, "status": t.Status}
 	if t.Decision != nil {
-		context["decision"] = Object{"kind": t.Decision.Kind, "outcome": t.Decision.Outcome, "actor": t.Decision.Actor}
+		context["decision"] = decisionView(*t.Decision)
 	}
 	return context
 }

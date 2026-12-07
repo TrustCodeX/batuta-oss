@@ -2,7 +2,7 @@ import { switchCaseIndex } from "./flow.js";
 import { bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
 
 const types = [
-  "SET", "WORKER", "AGENT", "DYNAMIC", "SWITCH", "DO_WHILE", "FORK_JOIN_DYNAMIC", "JOIN", "EXCLUSIVE_JOIN",
+  "SET", "WORKER", "AGENT", "DYNAMIC", "SWITCH", "DO_WHILE", "FORK_JOIN_DYNAMIC", "JOIN", "EXCLUSIVE_JOIN", "DECISION_JOIN",
   "WAIT", "SUB_WORKFLOW", "START_WORKFLOW", "SET_VARIABLE", "INLINE", "JSON_JQ_TRANSFORM", "JSON_LOGIC",
   "HUMAN", "YIELD", "WAIT_SIGNAL", "EVENT", "PUBLISH_EVENT", "HTTP", "NATS_PUBLISH", "KAFKA_PUBLISH", "NOOP", "TERMINATE",
 ];
@@ -327,6 +327,13 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       if (new Set(cases).size !== cases.length) throw new Error("Use valores diferentes em cada caso da decisão.");
       next.selector = { evaluator: data.get("evaluator"), expression: data.get("expression"), cases };
     }
+    if (current.type === "DECISION_JOIN") {
+      const agent = data.get("decision-agent");
+      const human = data.get("decision-human");
+      const policy = data.get("decision-policy");
+      next.decisionJoin = { agent, human, policy };
+      next.after = [...new Set([...next.after, ...[agent, human].filter(Boolean)])];
+    }
     draft.steps[index] = next;
     if (current.id !== next.id) {
       if (draft.layout && Object.hasOwn(draft.layout, current.id)) {
@@ -336,6 +343,11 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       for (const step of draft.steps) {
         if (step.after) step.after = step.after.map(dep => dep === current.id ? next.id : dep);
         if (step.afterAny) step.afterAny = step.afterAny.map(dep => dep === current.id ? next.id : dep);
+        if (step.decisionJoin) {
+          for (const source of ["agent", "human"]) {
+            if (step.decisionJoin[source] === current.id) step.decisionJoin[source] = next.id;
+          }
+        }
       }
       draft.steps = replaceReferences(draft.steps, current.id, next.id);
       for (const [key, fields, contents] of renamedFields) {
@@ -349,6 +361,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     return new Set([
       "id", "type", "after", "afterAny", "input", "when", "require", "optional", "asyncComplete", "mergeOutputs",
       ...(step.type === "SWITCH" ? ["selector"] : []),
+      ...(step.type === "DECISION_JOIN" ? ["decisionJoin"] : []),
       ...[...mainFields, ...commonFields, ...(typeFields[step.type] || [])].map(([key]) => key),
     ]);
   }
@@ -437,12 +450,21 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       'required role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="builder-webhook-events" placeholder="Busque por evento ou webhook"') +
       '<div data-webhook-results hidden><ul id="builder-webhook-events" role="listbox" aria-label="Eventos dos webhooks"></ul>' +
       '<small role="status"></small></div></div>';
+    const decisionJoin = step.decisionJoin || {};
+    const decisionSource = (kind, label) => '<label>' + label + '<select name="decision-' + kind + '">' +
+      options([["", "Selecione uma etapa"], ...others.filter(other => other.type === kind.toUpperCase()).map(other => [other.id, other.id])],
+        decisionJoin[kind] || "") + '</select></label>';
+    const decisionEditor = step.type === "DECISION_JOIN" ? '<fieldset class="param-container stack"><legend>Decisão conjunta</legend>' +
+      decisionSource("agent", "Etapa do agente") + decisionSource("human", "Etapa humana") +
+      '<label>Política<select name="decision-policy">' +
+      options([["", "Selecione uma política"], ["require_agreement", "Exigir concordância"], ["human_overrides", "Humano prevalece"],
+        ["agent_overrides", "Agente prevalece"]], decisionJoin.policy || "") + '</select></label></fieldset>' : "";
     const settings = step.type === "EVENT" ? eventPicker : '<div class="split">' +
       (typeFields[step.type] || []).map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>';
     stepRoot.innerHTML = panel("Configurar etapa", '<form class="panel-body stack">' +
       '<div class="split">' + inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
       '<label>Tipo<select name="type" aria-label="Tipo">' + options(types.map(type => [type, type]), step.type) + '</select></label></div>' +
-      settings +
+      settings + decisionEditor +
       dependencies("after", "Executar após") + '<details' + (step.afterAny?.length ? " open" : "") + '><summary>Dependências alternativas</summary>' +
       dependencies("afterAny", "Executar após qualquer uma") + '</details>' +
       switchEditor + '<details' + (step.when || step.require?.length ? " open" : "") + '><summary>Condições e ramificações</summary>' +
@@ -580,7 +602,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       const step = draft.steps[index];
       if (original === "SWITCH" && caseUsers(step.id).length) throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
       const config = structuredClone(defaults[type] || {});
-      const { selector, loop, fanout, ...retained } = step;
+      const { selector, loop, fanout, decisionJoin, ...retained } = step;
       const newKeys = new Set((typeFields[type] || []).map(([key]) => key));
       for (const [key] of typeFields[original] || []) if (!newKeys.has(key)) delete retained[key];
       draft.steps[index] = { ...retained, ...config, type, input: { ...config.input, ...step.input } };

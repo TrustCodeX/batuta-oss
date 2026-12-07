@@ -380,7 +380,7 @@ async function showAPICatalog(view, ui) {
 async function showAudit(view, ui) {
   const { api, action, button, date, empty, escape, panel, table } = ui;
   view.innerHTML = panel("Operações administrativas", '<div id="audit-results"></div>',
-    '<form class="filters"><input name="q" type="search" aria-label="Buscar na auditoria" placeholder="Ação, alvo ou responsável">' +
+    '<form class="filters"><input name="q" type="search" aria-label="Buscar na auditoria" placeholder="Ação, alvo, responsável ou resultado">' +
     '<button class="button">Buscar</button></form>');
   const form = view.querySelector("form");
   const content = view.querySelector("#audit-results");
@@ -392,12 +392,14 @@ async function showAudit(view, ui) {
     const request = ++current;
     const result = await api("/api/audit?" + new URLSearchParams({ q: query, offset, limit }));
     if (!view.isConnected || request !== current) return;
-    content.innerHTML = table(["Horário", "Operação", "Alvo", "Responsável"], result.items.map(record => [
+    content.innerHTML = table(["Horário", "Operação", "Alvo", "Responsável", "Resultado"], result.items.map(record => [
       date(record.at),
       '<code>' + escape(record.action) + '</code>',
       escape(record.target) + (record.runId ?
         ' <a class="text-link" href="#/runs/' + encodeURIComponent(record.runId) + '">Abrir execução</a>' : ""),
       escape(record.actor),
+      record.decision ? escape(record.decision.outcome) +
+        (record.decision.policy ? " · " + escape(record.decision.policy) : "") : "—",
     ]), empty("Nenhuma operação encontrada")) + '<div class="row table-foot"><small>' + result.total +
       ' operação(ões)</small><div class="row">' + (offset ? button("Anterior", "previous") : "") +
       (offset + limit < result.total ? button("Próxima", "next") : "") + '</div></div>';

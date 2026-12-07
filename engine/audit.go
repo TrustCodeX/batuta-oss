@@ -18,12 +18,23 @@ type AuditEntry struct {
 	Resource   string    `json:"resource"`
 	Target     string    `json:"target"`
 	RunID      string    `json:"runId,omitempty"`
+	Decision   *Decision `json:"decision,omitempty"`
 }
 
 func (s *State) audit(user principal, action, resource, target, runID string) {
 	if user.Role != "admin" && !(user.Role == workflowClientRole && action == "task.skip") {
 		return
 	}
+	s.appendAudit(AuditEntry{Actor: user.actorLabel(), AuthMethod: user.Method,
+		Action: action, Resource: resource, Target: target, RunID: runID}, time.Now().UTC())
+}
+
+func (s *State) auditTaskDecision(method, action string, run *Run, task *Task, now time.Time) {
+	s.appendAudit(AuditEntry{Actor: task.Decision.Actor, AuthMethod: method,
+		Action: action, Resource: "task", Target: task.ID, RunID: run.ID, Decision: task.Decision}, now)
+}
+
+func (s *State) appendAudit(entry AuditEntry, now time.Time) {
 	if s.Audit == nil {
 		s.Audit = map[string]AuditEntry{}
 	}
@@ -36,8 +47,7 @@ func (s *State) audit(user principal, action, resource, target, runID string) {
 		}
 		delete(s.Audit, oldest.ID)
 	}
-	entry := AuditEntry{ID: newID(), At: time.Now().UTC(), Actor: user.actorLabel(), AuthMethod: user.Method,
-		Action: action, Resource: resource, Target: target, RunID: runID}
+	entry.ID, entry.At = newID(), now
 	s.Audit[entry.ID] = entry
 }
 
@@ -74,7 +84,11 @@ func (a *api) auditEntries(w http.ResponseWriter, r *http.Request) error {
 				(!from.IsZero() && entry.At.Before(from)) || (!to.IsZero() && !entry.At.Before(to)) {
 				continue
 			}
-			if needle != "" && !strings.Contains(strings.ToLower(entry.Action+" "+entry.Resource+" "+entry.Target+" "+entry.Actor+" "+entry.RunID), needle) {
+			search := entry.Action + " " + entry.Resource + " " + entry.Target + " " + entry.Actor + " " + entry.RunID
+			if entry.Decision != nil {
+				search += " " + entry.Decision.Kind + " " + entry.Decision.Outcome + " " + entry.Decision.Policy
+			}
+			if needle != "" && !strings.Contains(strings.ToLower(search), needle) {
 				continue
 			}
 			items = append(items, entry)

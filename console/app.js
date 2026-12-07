@@ -424,7 +424,7 @@ async function workflows(root) {
 }
 
 const flowNodeKinds = {
-  SWITCH: "decision", HUMAN: "human",
+  SWITCH: "decision", DECISION_JOIN: "decision", HUMAN: "human",
   WAIT: "wait", WAIT_SIGNAL: "wait", EVENT: "wait", YIELD: "wait",
   FORK_JOIN_DYNAMIC: "parallel", JOIN: "join", EXCLUSIVE_JOIN: "join",
   DO_WHILE: "loop", SUB_WORKFLOW: "workflow", START_WORKFLOW: "workflow",
@@ -437,6 +437,8 @@ const flowPortLabel = (selector, port) =>
 function flowNodeDetail(step, task) {
   switch (step.type) {
     case "HUMAN": return "Aprovação manual";
+    case "DECISION_JOIN": return {require_agreement: "Exige concordância", human_overrides: "Decisão humana prevalece",
+      agent_overrides: "Decisão do agente prevalece"}[step.decisionJoin?.policy] || "Política de decisão conjunta";
     case "AGENT": return step.queue ? "Agente de IA · " + step.queue : "Agente de IA";
     case "WORKER": return step.queue || "";
     case "WAIT_SIGNAL": return step.signal ? "Sinal " + step.signal : "";
@@ -890,9 +892,9 @@ function taskDetail(t, run) {
   const settled = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED", "SKIPPED"].includes(t.status);
   const payloadLinks = [...findPayloads(t.input), ...findPayloads(t.output)].filter((id, index, all) => all.indexOf(id) === index);
   const actions = isAdmin() ? resolve + (terminal && run.definition.restartable !== false ? button("Reexecutar daqui", "rerun-task") : "") +
-    (!terminal && !settled ? button("Ignorar etapa", "skip-task", "danger") : "") : "";
-  const decisionKind = { human: "Humano", agent: "Agente de IA" };
-  const decisionOutcome = { approved: "Aprovado", rejected: "Negado", other: "Outro" };
+    (!terminal && !settled && t.type !== "DECISION_JOIN" ? button("Ignorar etapa", "skip-task", "danger") : "") : "";
+  const decisionKind = { human: "Humano", agent: "Agente de IA", joint: "Conjunta" };
+  const decisionOutcome = { approved: "Aprovado", rejected: "Negado", other: "Outro", conflict: "Conflito" };
   const decision = t.decision ? '<p><strong>Decisão</strong> ' +
     [decisionKind[t.decision.kind], decisionOutcome[t.decision.outcome], t.decision.actor].filter(Boolean).map(escape).join(" · ") + '</p>' : "";
   return '<div class="row"><small>Tentativa ' + t.attempt + '</small>' + badge(t.status) + '</div><p class="dim">' +

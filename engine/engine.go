@@ -225,6 +225,9 @@ func (s *State) advanceTask(r *Run, t *Task, step Step, now time.Time) {
 			t.Deadline = &deadline
 		}
 		switch step.Type {
+		case "DECISION_JOIN":
+			s.resolveDecisionJoin(r, t, step, now)
+			return
 		case "JOIN", "EXCLUSIVE_JOIN":
 			output := t.Input
 			if step.MergeOutputs {

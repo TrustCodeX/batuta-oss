@@ -169,6 +169,9 @@ func (a *api) skipTask(w http.ResponseWriter, r *http.Request) error {
 		if t == nil || final(t.Status) {
 			return problem(409, "a etapa precisa estar pendente")
 		}
+		if t.Type == "DECISION_JOIN" {
+			return problem(409, "uma decisão conjunta não pode ser ignorada")
+		}
 		now := time.Now().UTC()
 		s.cancelChildren(t, now)
 		if request.Input != nil {
