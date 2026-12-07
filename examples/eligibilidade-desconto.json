@@ -1,0 +1,23 @@
+{
+  "description": "Um cliente ativo pode receber o desconto a partir de 100.",
+  "inputSchema": {
+    "schema": {
+      "type": "object",
+      "required": ["total", "clienteAtivo"],
+      "additionalProperties": false,
+      "properties": {
+        "total": { "type": "number", "minimum": 0 },
+        "clienteAtivo": { "type": "boolean" }
+      }
+    }
+  },
+  "rule": {
+    "if": [
+      { "!": [{ "var": "clienteAtivo" }] },
+      { "decision": false, "reason": "CLIENTE_INATIVO" },
+      { ">=": [{ "var": "total" }, 100] },
+      { "decision": true, "reason": "VALOR_MINIMO_ATINGIDO" },
+      { "decision": false, "reason": "ABAIXO_DO_MINIMO" }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.5.1@sha256:b80a48090594367bd8cf6fe2019466ac4ea49de4d0830fb2a43256eda37b18f5
+    command: [start-dev, --import-realm, --http-port=14893]
+    environment:
+      KC_HOSTNAME: http://127.0.0.1:14893
+    ports:
+      - "127.0.0.1:14893:14893"
+    volumes:
+      - ./tests/fixtures/batuta-test-realm.json:/opt/keycloak/data/import/batuta-test-realm.json:ro
+    networks:
+      default:
+        aliases: [engine]
+
+  engine:
+    # Share loopback so the browser and engine can use the same issuer URL.
+    network_mode: service:keycloak
+    environment:
+      BATUTA_PUBLIC_URL: http://127.0.0.1:14939
+      BATUTA_OIDC_PROVIDER_NAME: Example Identity
+      BATUTA_OIDC_ISSUER: http://127.0.0.1:14893/realms/batuta-test
+      BATUTA_OIDC_CLIENT_ID: batuta
+      BATUTA_OIDC_CLIENT_SECRET: batuta-test-only-secret
+      BATUTA_OIDC_FLOW_KEY: ${BATUTA_OIDC_FLOW_KEY:?gere a chave descartável para o teste OIDC}
+      BATUTA_OIDC_ADMIN_GROUPS: /batuta-admin
+      BATUTA_OIDC_VIEWER_GROUPS: /batuta-viewer
+
+  console:
+    ports: !override
+      - "127.0.0.1:14939:8080"

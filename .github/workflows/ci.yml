@@ -1,0 +1,156 @@
+name: Batuta CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: batuta
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: batuta
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U batuta -d batuta"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Start disposable JetStream
+        run: docker run --rm -d --name batuta-nats-ci -p 127.0.0.1:14225:4222 nats:2.11-alpine -js
+
+      - name: Start disposable Kafka
+        run: |
+          set -euo pipefail
+          docker run -d --name batuta-kafka-ci --memory 1g -p 127.0.0.1:14992:19092 \
+            -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+            -e KAFKA_LISTENERS=INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093 \
+            -e KAFKA_ADVERTISED_LISTENERS=INTERNAL://127.0.0.1:9092,EXTERNAL://127.0.0.1:14992 \
+            -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT \
+            -e KAFKA_INTER_BROKER_LISTENER_NAME=INTERNAL -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+            -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@127.0.0.1:9093 \
+            -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+            -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=false \
+            -e KAFKA_HEAP_OPTS='-Xms256m -Xmx512m' apache/kafka:4.1.2@sha256:5cc2a2fd93fa2687b44015eee04fb2c3edd9e526bd64bf8bec5ff1e268772e0e
+          for _ in {1..15}; do
+            if docker exec batuta-kafka-ci /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 \
+              --create --topic batuta.workflow.test --partitions 1 --replication-factor 1 --if-not-exists && \
+               docker exec batuta-kafka-ci /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 \
+              --create --topic batuta.ingress.test --partitions 1 --replication-factor 1 --if-not-exists; then exit 0; fi
+            sleep 2
+          done
+          docker logs --tail=60 batuta-kafka-ci
+          exit 1
+
+      - name: Check engine, PostgreSQL, JetStream, and Kafka
+        env:
+          BATUTA_TEST_DATABASE_URL: postgresql://batuta:fixture@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/batuta?sslmode=disable
+          BATUTA_TEST_NATS_URL: nats://127.0.0.1:14225
+          BATUTA_TEST_KAFKA_BROKER: 127.0.0.1:14992
+        run: |
+          go -C engine test -race -count=1 ./...
+          go -C engine vet ./...
+
+      - name: Check Go SDK and API specification
+        run: |
+          go -C sdk/go test -race -count=1 ./...
+          python3 -m venv "$RUNNER_TEMP/batuta-openapi"
+          "$RUNNER_TEMP/batuta-openapi/bin/pip" install --disable-pip-version-check openapi-spec-validator==0.9.0
+          "$RUNNER_TEMP/batuta-openapi/bin/openapi-spec-validator" engine/openapi.json
+
+      - name: Remove disposable brokers
+        if: always()
+        run: docker rm -f batuta-kafka-ci batuta-nats-ci 2>/dev/null || true
+
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BATUTA_ADMIN_TOKEN: local-admin-token-with-32-bytes
+      BATUTA_WORKER_TOKEN: local-worker-token-with-32-bytes
+      BATUTA_PORT: "14925"
+      BATUTA_URL: http://127.0.0.1:14925
+      BATUTA_SMOKE_SCOPED: "true"
+      BATUTA_SMOKE_SIGNAL: "true"
+      BATUTA_SMOKE_QUEUE_DETAILS: "true"
+      BATUTA_SMOKE_TRACE_EVENT: "true"
+      BATUTA_SMOKE_API_COMPAT: "true"
+      BATUTA_SMOKE_INBOX: "true"
+      BATUTA_SMOKE_SCHEDULE_PREVIEW: "true"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
+      - name: Install Playwright
+        working-directory: tests
+        run: |
+          npm install --no-save --no-package-lock playwright@1.65.1
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Build and start Batuta
+        run: |
+          docker compose up --build -d
+          for _ in {1..30}; do
+            if curl -fsS "$BATUTA_URL/api/health" > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker compose logs --tail=60
+          exit 1
+
+      - name: Check workflows and administration in Chromium
+        run: |
+          node tests/console-smoke.mjs
+          node tests/operations-smoke.mjs
+          node tests/visual-workflow-smoke.mjs
+          BATUTA_SMOKE_ARCHIVE=true BATUTA_SMOKE_QUEUE_PAUSE=true BATUTA_SMOKE_REPLAY=true node tests/recovery-smoke.mjs
+          BATUTA_SMOKE_ARCHIVE=true node tests/conductor-smoke.mjs
+          node tests/responsive-smoke.mjs
+          node tests/retention-smoke.mjs
+          node tests/scale-smoke.mjs
+
+
+      - name: Check OIDC flow against disposable Keycloak
+        run: |
+          set -euo pipefail
+          BATUTA_OIDC_FLOW_KEY=$(openssl rand -hex 32)
+          export BATUTA_OIDC_FLOW_KEY
+          compose=(docker compose -p batuta-oidc-ci -f compose.yml -f tests/oidc-compose.yml)
+          trap '"${compose[@]}" down -v' EXIT
+          "${compose[@]}" up -d --no-build
+          for _ in {1..90}; do
+            if curl -fsS http://127.0.0.1:14939/api/auth/config | grep -q '"oidcReady":true'; then
+              node tests/oidc-smoke.mjs
+              exit 0
+            fi
+            sleep 1
+          done
+          "${compose[@]}" logs --tail=60
+          exit 1
+
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --tail=60

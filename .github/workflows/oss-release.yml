@@ -1,0 +1,220 @@
+name: Batuta OSS release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: batuta-oss-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release source
+        id: release
+        run: |
+          set -euo pipefail
+          version=v0.0.0
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version=$GITHUB_REF_NAME
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && \
+            [[ "$REPOSITORY_PRIVATE" == false ]] && [[ ! -f LICENSE ]]; then
+            echo "::error::A public release requires a LICENSE file."
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+        env:
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+
+      - name: Build images and package Compose pinned by digest
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          BUILDKIT_IMAGE: docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          SBOM_GENERATOR: docker.io/docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+        run: |
+          set -euo pipefail
+          mkdir -p images bundle
+          docker buildx create --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" --use
+          for component in engine console; do
+            image="docker.io/trustcodex/batuta-$component:$VERSION"
+            archive="images/$component.oci.tar"
+            docker buildx build --platform linux/amd64,linux/arm64 --target runner-prod \
+              --build-arg "BATUTA_VERSION=$VERSION" --build-arg "BATUTA_REVISION=$GITHUB_SHA" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --provenance=mode=min --sbom="generator=$SBOM_GENERATOR" \
+              --tag "$image" --output "type=oci,dest=$archive" "$component"
+            skopeo inspect --raw "oci-archive:$archive" > "images/$component.index.json"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]' \
+              "images/$component.index.json"
+            printf 'sha256:%s\n' "$(sha256sum "images/$component.index.json" | cut -d ' ' -f 1)" > "images/$component.digest"
+          done
+          self-host/package.sh "$VERSION" "$(cat images/engine.digest)" "$(cat images/console.digest)" bundle
+
+      - name: Smoke test both image architectures before publishing
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          tar -xzf "bundle/batuta-self-host-$VERSION.tar.gz"
+          for arch in amd64 arm64; do
+            for component in engine console; do
+              archive="$RUNNER_TEMP/batuta-$component-$arch.tar"
+              skopeo --override-os linux --override-arch "$arch" copy --format v2s2 \
+                "oci-archive:images/$component.oci.tar" "docker-archive:$archive:batuta-$component:$arch"
+              docker image load --input "$archive"
+              rm "$archive"
+            done
+            (
+              cd "batuta-self-host-$VERSION"
+              DOCKER_DEFAULT_PLATFORM="linux/$arch" BATUTA_ENGINE_IMAGE="batuta-engine:$arch" \
+                BATUTA_CONSOLE_IMAGE="batuta-console:$arch" ../self-host/smoke.sh "$VERSION" "$GITHUB_SHA"
+            )
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: batuta-oci-images
+          path: |
+            images/*.oci.tar
+            images/*.digest
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: batuta-self-host
+          path: bundle/
+          if-no-files-found: error
+
+  push-images:
+    if: github.event_name == 'push' && github.event.repository.private == false && github.repository == 'TrustCodeX/batuta-oss'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    environment: dockerhub-oss
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: batuta-oci-images
+          path: images
+
+      - name: Publish the checked OCI archives to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${DOCKERHUB_USERNAME:?configure the environment variable}"
+          : "${DOCKERHUB_TOKEN:?configure the environment secret}"
+          auth_dir=$(mktemp -d)
+          trap 'rm -rf "$auth_dir"' EXIT
+          auth_file="$auth_dir/auth.json"
+          printf '%s' "$DOCKERHUB_TOKEN" |
+            skopeo login --authfile "$auth_file" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          unset DOCKERHUB_TOKEN
+          for component in engine console; do
+            archive="oci-archive:images/$component.oci.tar"
+            target="docker://docker.io/trustcodex/batuta-$component:$VERSION"
+            expected=$(cat "images/$component.digest")
+            skopeo inspect --raw "$archive" > "$auth_dir/source"
+            [[ "sha256:$(sha256sum "$auth_dir/source" | cut -d ' ' -f 1)" == "$expected" ]]
+            if skopeo inspect --authfile "$auth_file" --raw "$target" > "$auth_dir/current"; then
+              if [[ "sha256:$(sha256sum "$auth_dir/current" | cut -d ' ' -f 1)" != "$expected" ]]; then
+                echo "::error::Existing Docker Hub tag has a different digest: $target"
+                exit 1
+              fi
+            else
+              skopeo copy --all --preserve-digests --retry-times 3 --dest-authfile "$auth_file" "$archive" "$target"
+            fi
+          done
+
+  verify-public:
+    needs: [build, push-images]
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: batuta-self-host
+          path: bundle
+
+      - name: Install the published bundle without a Docker Hub login
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          tar -xzf "bundle/batuta-self-host-$VERSION.tar.gz"
+          cd "batuta-self-host-$VERSION"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          ./init.sh
+          docker compose pull
+          ../self-host/smoke.sh "$VERSION" "$GITHUB_SHA"
+
+  github-release:
+    needs: [build, verify-public]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: batuta-self-host
+          path: bundle
+
+      - name: Publish the verified installation bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            "bundle/batuta-self-host-$VERSION.tar.gz" bundle/images.txt bundle/SHA256SUMS

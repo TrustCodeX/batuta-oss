@@ -1,0 +1,5 @@
+.env
+data/
+engine/batuta
+.DS_Store
+node_modules/

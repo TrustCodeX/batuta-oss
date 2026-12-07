@@ -1,0 +1,52 @@
+name: batuta
+
+services:
+  engine:
+    image: ${BATUTA_ENGINE_IMAGE:-__BATUTA_ENGINE_IMAGE__}
+    restart: unless-stopped
+    environment:
+      BATUTA_ADMIN_TOKEN: ${BATUTA_ADMIN_TOKEN:?execute ./init.sh}
+      BATUTA_WORKFLOW_CLIENT_TOKEN: ${BATUTA_WORKFLOW_CLIENT_TOKEN:-}
+      BATUTA_WORKFLOW_CLIENT_WORKFLOWS: ${BATUTA_WORKFLOW_CLIENT_WORKFLOWS:-}
+      BATUTA_APPROVAL_CLIENT_TOKEN: ${BATUTA_APPROVAL_CLIENT_TOKEN:-}
+      BATUTA_APPROVAL_CLIENT_WORKFLOWS: ${BATUTA_APPROVAL_CLIENT_WORKFLOWS:-}
+      BATUTA_DECISION_CLIENT_TOKEN: ${BATUTA_DECISION_CLIENT_TOKEN:-}
+      BATUTA_DECISION_CLIENT_DECISIONS: ${BATUTA_DECISION_CLIENT_DECISIONS:-}
+      BATUTA_WORKER_TOKEN: ${BATUTA_WORKER_TOKEN:?execute ./init.sh}
+      BATUTA_LOCAL_AUTH: "true"
+      BATUTA_OIDC_PROVIDER_NAME: ${BATUTA_OIDC_PROVIDER_NAME:-}
+      BATUTA_OIDC_ISSUER: ${BATUTA_OIDC_ISSUER:-}
+      BATUTA_OIDC_CLIENT_ID: ${BATUTA_OIDC_CLIENT_ID:-}
+      BATUTA_OIDC_CLIENT_SECRET: ${BATUTA_OIDC_CLIENT_SECRET:-}
+      BATUTA_OIDC_FLOW_KEY: ${BATUTA_OIDC_FLOW_KEY:-}
+      BATUTA_OIDC_ADMIN_GROUPS: ${BATUTA_OIDC_ADMIN_GROUPS:-}
+      BATUTA_OIDC_ADMIN_SUBJECTS: ${BATUTA_OIDC_ADMIN_SUBJECTS:-}
+      BATUTA_OIDC_VIEWER_GROUPS: ${BATUTA_OIDC_VIEWER_GROUPS:-}
+      BATUTA_OIDC_SESSION_TTL: ${BATUTA_OIDC_SESSION_TTL:-1h}
+      BATUTA_PUBLIC_URL: ${BATUTA_PUBLIC_URL:-http://127.0.0.1:${BATUTA_PORT:-14914}}
+      BATUTA_LOCAL_ADMIN_PASSWORD: ${BATUTA_LOCAL_ADMIN_PASSWORD:-}
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  console:
+    image: ${BATUTA_CONSOLE_IMAGE:-__BATUTA_CONSOLE_IMAGE__}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BATUTA_PORT:-14914}:8080"
+    depends_on:
+      engine:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0750
+      - /var/cache/nginx:uid=101,gid=101,mode=0750
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

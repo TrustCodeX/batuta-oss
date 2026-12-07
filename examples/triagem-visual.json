@@ -1,0 +1,40 @@
+{
+  "name": "exemplo-triagem-visual",
+  "version": 1,
+  "description": "Exemplo de roteamento de pedidos, validações em paralelo e repetição por item. Execute com canal expresso, normal ou qualquer outro valor para usar o ramo padrão.",
+  "steps": [
+    {"id": "receber", "type": "SET", "input": {"canal": "${workflow.input.canal}"}},
+    {"id": "classificar", "type": "SWITCH", "after": ["receber"], "input": {"canal": "${receber.output.canal}"},
+      "selector": {"evaluator": "value-param", "expression": "canal", "cases": ["expresso", "normal"]}},
+    {"id": "priorizar", "type": "SET", "after": ["classificar"],
+      "require": [{"path": "classificar.output.branch", "equals": 0}], "input": {"rota": "prioritária"}},
+    {"id": "padronizar", "type": "SET", "after": ["classificar"],
+      "require": [{"path": "classificar.output.branch", "equals": 1}], "input": {"rota": "regular"}},
+    {"id": "triar", "type": "SET", "after": ["classificar"],
+      "require": [{"path": "classificar.output.branch", "equals": -1}], "input": {"rota": "triagem"}},
+    {"id": "encaminhar", "type": "EXCLUSIVE_JOIN", "afterAny": ["priorizar", "padronizar", "triar"], "mergeOutputs": true},
+    {"id": "validar-em-paralelo", "type": "FORK_JOIN_DYNAMIC", "after": ["encaminhar"], "fanout": {},
+      "input": {"forkTaskType": "NOOP", "forkTaskName": "validar", "forkTaskInputs": [
+        {"controle": "estoque"}, {"controle": "cadastro"}, {"controle": "entrega"}
+      ]}},
+    {"id": "conferir-itens", "type": "DO_WHILE", "after": ["encaminhar"], "input": {"items": ["caderno", "caneta", "pasta"]},
+      "loop": {"maxIterations": 3, "body": [
+        {"id": "ler-item", "type": "SET", "input": {"item": "${loop.loopItem}"}},
+        {"id": "confirmar-item", "type": "SET", "after": ["ler-item"], "input": {"item": "${ler-item.output.item}", "confirmado": true}}
+      ]}},
+    {"id": "concluir", "type": "JOIN", "after": ["validar-em-paralelo", "conferir-itens"],
+      "input": {"rota": "${encaminhar.output.rota}", "iteracoes": "${conferir-itens.output.iteration}"}}
+  ],
+  "layout": {
+    "receber": {"x": 32, "y": 176},
+    "classificar": {"x": 256, "y": 120},
+    "priorizar": {"x": 496, "y": 28},
+    "padronizar": {"x": 496, "y": 152},
+    "triar": {"x": 496, "y": 280},
+    "encaminhar": {"x": 736, "y": 124},
+    "validar-em-paralelo": {"x": 976, "y": 68},
+    "conferir-itens": {"x": 976, "y": 236},
+    "concluir": {"x": 1224, "y": 132}
+  },
+  "output": {"rota": "${concluir.output.rota}", "iteracoes": "${concluir.output.iteracoes}"}
+}

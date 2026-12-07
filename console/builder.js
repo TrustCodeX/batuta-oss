@@ -1,0 +1,732 @@
+import { switchCaseIndex } from "./flow.js";
+import { bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
+
+const types = [
+  "SET", "WORKER", "DYNAMIC", "SWITCH", "DO_WHILE", "FORK_JOIN_DYNAMIC", "JOIN", "EXCLUSIVE_JOIN",
+  "WAIT", "SUB_WORKFLOW", "START_WORKFLOW", "SET_VARIABLE", "INLINE", "JSON_JQ_TRANSFORM", "JSON_LOGIC",
+  "HUMAN", "YIELD", "WAIT_SIGNAL", "EVENT", "PUBLISH_EVENT", "HTTP", "NATS_PUBLISH", "KAFKA_PUBLISH", "NOOP", "TERMINATE",
+];
+
+const defaults = {
+  WORKER: { queue: "processar" },
+  DYNAMIC: { input: { taskName: "${workflow.input.fila}" } },
+  SWITCH: { input: { choice: "${workflow.input.choice}" }, selector: { evaluator: "value-param", expression: "choice", cases: [] } },
+  DO_WHILE: { input: { items: "${workflow.input.items}" }, loop: { body: [{ id: "processar", type: "NOOP" }], maxIterations: 100 } },
+  FORK_JOIN_DYNAMIC: { input: { forkTaskType: "SIMPLE", forkTaskName: "processar", forkTaskInputs: [] }, fanout: {} },
+  EXCLUSIVE_JOIN: { afterAny: [] },
+  WAIT: { seconds: 30 },
+  SUB_WORKFLOW: { workflow: "outro-workflow" },
+  START_WORKFLOW: { workflow: "outro-workflow" },
+  INLINE: { input: { expression: "$.value", value: "${workflow.input.value}" } },
+  JSON_JQ_TRANSFORM: { input: { queryExpression: ".", value: "${workflow.input.value}" } },
+  JSON_LOGIC: { input: { rule: { ">=": [{ var: "total" }, 100] }, data: { total: "${workflow.input.total}" } } },
+  WAIT_SIGNAL: { signal: "confirmacao.recebida" },
+  EVENT: { event: "sinal" },
+  PUBLISH_EVENT: { event: "sinal" },
+  KAFKA_PUBLISH: { input: { kafka_request: { topic: "batuta.events", value: {} } } },
+  NATS_PUBLISH: { input: { subject: "batuta.events.out", payload: {} } },
+  HTTP: { input: { http_request: { method: "GET", uri: "https://servico.interno/health" } } },
+};
+
+const commonFields = [
+  ["startDelaySeconds", "Atraso inicial em segundos", 0, 31536000],
+  ["priority", "Prioridade", -99, 99],
+  ["retryDelaySeconds", "Intervalo entre tentativas", 0, 31536000],
+  ["retryScale", "Multiplicador de retentativa", 0, 1000],
+  ["maxRetryDelaySeconds", "Intervalo máximo de retentativa", 0, 31536000],
+  ["pollTimeoutSeconds", "Prazo para coleta da fila", 0, 31536000],
+  ["responseTimeoutSeconds", "Prazo de resposta do worker", 0, 86400],
+  ["totalTimeoutSeconds", "Prazo total da etapa", 0, 31536000],
+];
+
+const mainFields = [
+  ["retries", "Retentativas", 0, 25],
+  ["timeoutSeconds", "Tempo limite em segundos", 0, 31536000],
+];
+
+const workflowSettings = new Set(["inputSchema", "outputSchema", "enforceSchema", "restartable", "failureWorkflow", "timeoutSeconds"]);
+const schemaTypes = [
+  ["string", "Texto"], ["number", "Número"], ["integer", "Inteiro"], ["boolean", "Booleano"],
+  ["object", "Objeto"], ["array", "Lista"], ["null", "Nulo"],
+];
+
+function editableInputSchema(spec) {
+  if (!spec) return true;
+  const schema = spec.schema;
+  return Boolean(schema && !spec.name && !spec.externalRef && schema.type === "object" &&
+    Object.keys(schema).every(key => ["$schema", "type", "title", "description", "properties", "required", "additionalProperties"].includes(key)) &&
+    Object.values(schema.properties || {}).every(prop => prop && schemaTypes.some(([type]) => type === prop.type)));
+}
+
+const typeFields = {
+  WORKER: [["queue", "Fila", "required"], ["domain", "Domínio"]],
+  WAIT: [["seconds", "Duração em segundos", 'type="number" min="0" max="31536000"']],
+  SUB_WORKFLOW: [["workflow", "Workflow chamado"], ["version", "Versão (0 usa a última)", 'type="number" min="0"']],
+  START_WORKFLOW: [["workflow", "Workflow iniciado"], ["version", "Versão (0 usa a última)", 'type="number" min="0"']],
+  WAIT_SIGNAL: [["signal", "Nome do sinal", "required"]],
+  EVENT: [["event", "Evento aguardado", "required"]],
+  PUBLISH_EVENT: [["event", "Evento a publicar"]],
+};
+
+function bindWebhookEvents(picker, loadEvents, escape) {
+  const input = picker.querySelector("input");
+  const results = picker.querySelector("[data-webhook-results]");
+  const list = picker.querySelector("[role=listbox]");
+  const status = picker.querySelector("[role=status]");
+  let events;
+  let message = "Carregando webhooks…";
+  let filter = "";
+  let matches = [];
+  let active = -1;
+
+  function highlight(index) {
+    list.children[active]?.setAttribute("aria-selected", "false");
+    active = index;
+    const option = list.children[active];
+    if (!option) {
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    option.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+
+  function render() {
+    const query = filter.trim().toLowerCase();
+    matches = (events || []).filter(({ event, names }) => [event, ...names].some(value => value.toLowerCase().includes(query)));
+    highlight(-1);
+    list.innerHTML = matches.map(({ event, names }, index) =>
+      '<li id="builder-webhook-option-' + index + '" role="option" aria-selected="false"><strong>' + escape(event) +
+      '</strong><small>' + escape(names.join(", ")) + '</small></li>').join("");
+    status.textContent = matches.length ? "" : message || "Nenhum webhook corresponde à busca.";
+    results.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function close() {
+    highlight(-1);
+    results.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+  }
+
+  function select(index) {
+    input.value = matches[index].event;
+    close();
+  }
+
+  input.addEventListener("focus", () => { filter = ""; render(); });
+  input.addEventListener("click", () => { if (results.hidden) { filter = ""; render(); } });
+  input.addEventListener("input", () => { filter = input.value; render(); });
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (results.hidden) { filter = ""; render(); }
+      if (matches.length) {
+        const index = event.key === "ArrowDown" ? Math.min(active + 1, matches.length - 1) :
+          active <= 0 ? matches.length - 1 : active - 1;
+        highlight(index);
+      }
+    } else if (event.key === "Enter" && active >= 0) {
+      event.preventDefault();
+      select(active);
+    } else if (event.key === "Escape" && !results.hidden) {
+      event.preventDefault();
+      close();
+    }
+  });
+  list.addEventListener("mousedown", event => {
+    if (event.target.closest("[role=option]")) event.preventDefault();
+  });
+  list.addEventListener("click", event => {
+    const option = event.target.closest("[role=option]");
+    if (option) select([...list.children].indexOf(option));
+  });
+  loadEvents().then(items => {
+    events = items;
+    message = items.length ? "" : "Nenhum webhook ativo. Você pode digitar o nome do evento.";
+  }).catch(() => {
+    message = "Não foi possível carregar os webhooks. Você pode digitar o nome do evento.";
+  }).finally(() => {
+    if (!results.hidden && picker.isConnected) render();
+  });
+}
+
+function conditionRef(path, ref) {
+  return path === ref || path.startsWith(ref + ".") || path.startsWith("tasks." + ref + ".");
+}
+
+function replaceReferences(value, before, after) {
+  const replacePath = path => path.replace(/^(tasks\.)?([^.[\]]+)(?=\.|$)/, (match, prefix = "", key) =>
+    key === before ? prefix + after : match);
+  if (typeof value === "string") return value.replace(/\$\{([^}]+)\}/g, (_, path) => "${" + replacePath(path) + "}");
+  if (Array.isArray(value)) return value.map(item => replaceReferences(item, before, after));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key, key === "path" && typeof item === "string" ? replacePath(item) : replaceReferences(item, before, after),
+  ]));
+}
+
+export function showBuilder(root, source, ui, nextVersion, projects = [], workflowProject = "") {
+  const { escape, button, head, panel, graph, inputField, api, announce, link } = ui;
+  const draft = source ? structuredClone(source) : {
+    name: "", version: 1, description: "", steps: [{ id: "iniciar", type: "SET" }], output: {},
+  };
+  if (source) draft.version = nextVersion || source.version + 1;
+  delete draft.archived;
+  let index = 0;
+
+  const options = (values, current) => values.map(([value, label]) => '<option value="' + escape(value) + '"' +
+    (value === current ? " selected" : "") + ">" + escape(label) + '</option>').join("");
+  const numbers = (fields, item) => fields.map(([key, label, min, max]) =>
+    inputField(key, label, item[key], 'type="number" min="' + min + '" max="' + max + '"')).join("");
+  const schemaSpec = draft.inputSchema;
+  const visualInputs = editableInputSchema(schemaSpec);
+  const originalInputs = Object.entries(schemaSpec?.schema?.properties || {});
+  const requiredInputs = new Set(schemaSpec?.schema?.required || []);
+  const workflowFields = Object.fromEntries(Object.entries(draft).filter(([key]) =>
+    workflowSettings.has(key) && (key !== "inputSchema" || !visualInputs)));
+  const inputRow = (key, field, required, original = "") => '<div class="builder-case" data-workflow-input data-original="' + escape(original) + '">' +
+    inputField("", "Nome do parâmetro", key, "data-input-key required") + '<div class="split">' +
+    '<label>Tipo do parâmetro<select data-input-type>' + options(schemaTypes, field.type) + '</select></label>' +
+    '<label class="check"><input type="checkbox" data-input-required' + (required ? " checked" : "") + '> Obrigatório</label></div>' +
+    inputField("", "Descrição do parâmetro", field.description, "data-input-description") +
+    '<button class="button" type="button" data-remove-workflow-input>Remover entrada</button></div>';
+  const inputsEditor = visualInputs ? '<details><summary>Entradas do workflow</summary><div class="builder-details stack">' +
+    '<div data-workflow-inputs>' + originalInputs.map(([key, field], i) => inputRow(key, field, requiredInputs.has(key), i)).join("") +
+    '</div><button class="button" type="button" data-add-workflow-input>+ Entrada</button></div></details>' : "";
+
+  root.innerHTML = head(source ? "Editar workflow" : "Criar workflow",
+    "Selecione uma etapa para editar ou use + no grafo para inserir uma nova etapa.",
+    '<a class="button" href="#/workflows">Voltar</a>' + button("Validar", "validate") + button("Publicar versão", "publish", "primary")) +
+    '<div id="builder-error" class="form-error" role="alert" hidden></div>' +
+    '<div class="builder-layout" data-builder-view="' + (source ? "diagram" : "workflow") + '">' +
+    '<div class="builder-views" role="group" aria-label="Áreas do editor">' +
+    [["diagram", "Diagrama", "builder-canvas"], ["step", "Etapa", "builder-step"], ["workflow", "Workflow", "builder-workflow"]]
+      .map(([view, label, pane]) => '<button type="button" class="button" data-builder-pane="' + view +
+        '" aria-pressed="' + (view === (source ? "diagram" : "workflow")) + '" aria-controls="' + pane + '">' + label + '</button>').join("") +
+    '</div><div class="builder-grid"><div class="builder-canvas" id="builder-canvas"><div id="builder-graph"></div>' +
+    '<section class="panel"><header class="panel-head"><h2>Etapas</h2>' + button("+ Adicionar", "add") +
+    '</header><div class="panel-body"><input type="search" data-builder-search aria-label="Buscar etapa no editor" placeholder="Buscar etapa" hidden>' +
+    '<div id="builder-list"></div></div></section></div>' +
+    '<div id="builder-inspector"><details class="panel builder-workflow" id="builder-workflow" open><summary>Configuração do workflow</summary><form id="builder-meta" class="panel-body stack">' +
+    inputField("name", "Nome do workflow", draft.name, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required' + (source ? " readonly" : "")) +
+    '<div class="split">' + inputField("version", "Versão", draft.version, 'type="number" min="1" required') +
+    '<label>Projeto<select name="project" aria-label="Projeto">' + options([["", "Sem projeto"], ...projects.map(p => [p.id, p.name])], workflowProject) +
+    '</select></label></div>' + inputField("description", "Descrição", draft.description || "") + inputsEditor +
+    '<details><summary>Saída e variáveis</summary><div class="builder-details stack">' +
+    parameterFields("output", "Saída da execução", draft.output || {}, escape) +
+    parameterFields("variables", "Variáveis iniciais", draft.variables || {}, escape) +
+    '</div></details><details><summary>Políticas e schemas</summary><div class="builder-details">' +
+    parameterFields("workflow-settings", "Configuração adicional", workflowFields, escape) +
+    '</div></details></form></details><div id="builder-step"></div></div></div></div><datalist id="builder-paths"></datalist>';
+
+  const meta = root.querySelector("#builder-meta");
+  const error = root.querySelector("#builder-error");
+  const list = root.querySelector("#builder-list");
+  const listSearch = root.querySelector("[data-builder-search]");
+  const graphRoot = root.querySelector("#builder-graph");
+  const stepRoot = root.querySelector("#builder-step");
+  const workspace = root.querySelector(".builder-layout");
+  const viewControls = root.querySelector(".builder-views");
+  function showPane(view) {
+    workspace.dataset.builderView = view;
+    for (const control of viewControls.querySelectorAll("[data-builder-pane]")) {
+      control.setAttribute("aria-pressed", String(control.dataset.builderPane === view));
+    }
+  }
+
+  viewControls.addEventListener("click", event => {
+    const control = event.target.closest("[data-builder-pane]");
+    if (control) showPane(control.dataset.builderPane);
+  });
+  let dependencySelection;
+  let webhookEvents;
+  function loadWebhookEvents() {
+    return webhookEvents ||= api("/api/webhooks").then(hooks => {
+      const events = new Map();
+      for (const { event, name, enabled } of hooks) {
+        if (!enabled) continue;
+        if (!events.has(event)) events.set(event, []);
+        events.get(event).push(name);
+      }
+      return [...events].sort(([a], [b]) => a.localeCompare(b)).map(([event, names]) => ({ event, names }));
+    }).catch(error => {
+      webhookEvents = null;
+      throw error;
+    });
+  }
+  graphRoot.addEventListener("flow-layout-change", event => {
+    draft.layout = event.detail;
+  });
+
+  function fail(reason) {
+    error.hidden = false;
+    error.textContent = reason.message;
+  }
+
+  function clearError() {
+    error.hidden = true;
+    error.textContent = "";
+  }
+
+  function conditionFields(condition) {
+    return '<div class="builder-condition" data-condition>' +
+      inputField("", "Caminho da condição", condition.path, 'data-condition-path list="builder-paths" required') +
+      valueFields(condition.equals, escape) + '<button class="button" type="button" data-remove-condition>Remover condição</button></div>';
+  }
+
+  function storeStep() {
+    const editor = stepRoot.querySelector("form");
+    if (!editor) return;
+    const current = draft.steps[index];
+    if (!editor.checkValidity()) {
+      showPane("step");
+      editor.reportValidity();
+      throw new Error("Confira os campos da etapa atual.");
+    }
+    const data = new FormData(editor);
+    const id = data.get("id").trim();
+    if (draft.steps.some((step, i) => step.id === id && i !== index)) throw new Error("Já existe uma etapa com esse ID.");
+    const renamedFields = id === current.id ? [] : ["output", "variables"].map(key => {
+      const field = meta.querySelector('[data-parameters="' + key + '"]');
+      return [key, field, replaceReferences(readCollection(field), current.id, id)];
+    });
+    const extra = readCollection(editor.querySelector('[data-parameters="options"]'));
+    if (Object.keys(extra).some(key => protectedFields(current).has(key))) throw new Error("Use o campo específico para editar essa opção da etapa.");
+    const next = {
+      ...extra,
+      id, type: current.type, after: data.getAll("after"), afterAny: data.getAll("afterAny"),
+      input: readCollection(editor.querySelector('[data-parameters="input"]')),
+    };
+    for (const [key, , attributes] of typeFields[current.type] || []) {
+      const value = data.get(key);
+      if (value !== "") next[key] = attributes?.includes('type="number"') ? Number(value) : value.trim();
+    }
+    for (const [key] of [...mainFields, ...commonFields]) {
+      if (data.get(key) !== "") next[key] = Number(data.get(key));
+    }
+    for (const key of ["optional", "asyncComplete", "mergeOutputs"]) {
+      if (data.has(key)) next[key] = true;
+    }
+    const requirements = section => [...editor.querySelectorAll('[data-conditions="' + section + '"] [data-condition]')].map(row => ({
+      path: row.querySelector("[data-condition-path]").value.trim(),
+      equals: readValue(row.querySelector(":scope > .param-value")),
+    }));
+    const [when] = requirements("when");
+    const require = requirements("require");
+    if (when && !when.path || require.some(condition => !condition.path)) throw new Error("Informe o caminho de cada condição.");
+    if (when) next.when = when;
+    if (require.length) next.require = require;
+    if (current.type === "SWITCH") {
+      const cases = data.getAll("case");
+      if (new Set(cases).size !== cases.length) throw new Error("Use valores diferentes em cada caso da decisão.");
+      next.selector = { evaluator: data.get("evaluator"), expression: data.get("expression"), cases };
+    }
+    draft.steps[index] = next;
+    if (current.id !== next.id) {
+      if (draft.layout && Object.hasOwn(draft.layout, current.id)) {
+        draft.layout[next.id] = draft.layout[current.id];
+        delete draft.layout[current.id];
+      }
+      for (const step of draft.steps) {
+        if (step.after) step.after = step.after.map(dep => dep === current.id ? next.id : dep);
+        if (step.afterAny) step.afterAny = step.afterAny.map(dep => dep === current.id ? next.id : dep);
+      }
+      draft.steps = replaceReferences(draft.steps, current.id, next.id);
+      for (const [key, fields, contents] of renamedFields) {
+        draft[key] = contents;
+        fields.outerHTML = parameterFields(key, key === "output" ? "Saída da execução" : "Variáveis iniciais", contents, escape);
+      }
+    }
+  }
+
+  function protectedFields(step) {
+    return new Set([
+      "id", "type", "after", "afterAny", "input", "when", "require", "optional", "asyncComplete", "mergeOutputs",
+      ...(step.type === "SWITCH" ? ["selector"] : []),
+      ...[...mainFields, ...commonFields, ...(typeFields[step.type] || [])].map(([key]) => key),
+    ]);
+  }
+
+  function readInputSchema() {
+    const rows = [...meta.querySelectorAll("[data-workflow-input]")];
+    if (!rows.length && !schemaSpec) return null;
+    const names = new Set();
+    const required = [];
+    const properties = rows.map(row => {
+      const name = row.querySelector("[data-input-key]").value.trim();
+      if (!name || names.has(name)) throw new Error("Informe nomes únicos para as entradas do workflow.");
+      names.add(name);
+      if (row.querySelector("[data-input-required]").checked) required.push(name);
+      const type = row.querySelector("[data-input-type]").value;
+      const original = row.dataset.original === "" ? {} : originalInputs[Number(row.dataset.original)][1];
+      const field = { ...(original.type === type ? original : {}), type };
+      const description = row.querySelector("[data-input-description]").value;
+      if (description) field.description = description;
+      else delete field.description;
+      return [name, field];
+    });
+    const schema = { ...schemaSpec?.schema, type: "object", properties: Object.fromEntries(properties) };
+    if (required.length) schema.required = required;
+    else delete schema.required;
+    return { ...schemaSpec, schema };
+  }
+
+  function renderStepList() {
+    listSearch.hidden = draft.steps.length <= 100;
+    const query = listSearch.hidden ? "" : listSearch.value.trim().toLowerCase();
+    const filtered = draft.steps.filter(step => step.id.toLowerCase().includes(query));
+    const shown = listSearch.hidden ? filtered : filtered.slice(0, 25);
+    list.innerHTML = shown.map(step =>
+      '<button type="button" class="builder-item' + (step === draft.steps[index] ? ' selected' : '') + '" data-edit-node="' + escape(step.id) +
+      '"' + (step === draft.steps[index] ? ' aria-current="true"' : '') + '><strong>' + escape(step.id) + '</strong><small>' +
+      escape(step.type) + '</small></button>',
+    ).join("") + (filtered.length > shown.length ? '<small>' + shown.length + ' de ' + filtered.length + ' etapas. Refine a busca pelo ID.</small>' :
+      filtered.length ? "" : '<small>Nenhuma etapa encontrada.</small>');
+  }
+  listSearch.addEventListener("input", renderStepList);
+
+  function renderStructure() {
+    const position = graphRoot.querySelector("batuta-flow")?.position();
+    const open = new Set([...graphRoot.querySelectorAll(".flow-node-body[open]")].map(detail => detail.id));
+    graphRoot.innerHTML = panel("Fluxo", graph(draft, null, { selected: draft.steps[index].id }));
+    for (const detail of graphRoot.querySelectorAll(".flow-node-body")) if (open.has(detail.id)) detail.open = true;
+    graphRoot.querySelector("batuta-flow")?.restore(position);
+    renderStepList();
+    const paths = ["workflow.input", "workflow.variables", ...draft.steps.flatMap(step => [
+      step.id + ".output", step.id + ".status",
+      ...(step.selector ? [step.id + ".output.branch", step.id + ".output.selectedCase"] : []),
+    ])];
+    root.querySelector("#builder-paths").innerHTML = paths.map(path => '<option value="' + escape(path) + '"></option>').join("");
+  }
+
+  function renderEditor() {
+    const step = draft.steps[index];
+    const protectedKeys = protectedFields(step);
+    const extra = Object.fromEntries(Object.entries(step).filter(([key]) => !protectedKeys.has(key)));
+    const others = draft.steps.filter(({ id }) => id !== step.id);
+    const large = draft.steps.length > 100;
+    dependencySelection = large ? { after: new Set(step.after), afterAny: new Set(step.afterAny) } : null;
+    const dependencies = (key, title) => large ?
+      '<fieldset class="dep-fields" data-dependency-list="' + key + '"><legend>' + title + '</legend>' +
+      '<input type="search" aria-label="Buscar em ' + title + '" placeholder="Buscar pelo ID" data-dependency-search>' +
+      '<div data-dependency-choices></div><div data-dependency-values></div></fieldset>' :
+      '<fieldset class="dep-fields"><legend>' + title + '</legend>' +
+      (others.length ? others.map(other => '<label class="check"><input type="checkbox" name="' + key + '" value="' + escape(other.id) + '"' +
+        (key === "afterAny" ? ' aria-label="Alternativa ' + escape(other.id) + '"' : "") +
+        (step[key]?.includes(other.id) ? " checked" : "") + '> ' + escape(other.id) + '</label>').join("") :
+        '<small>Adicione outra etapa para criar dependências.</small>') + '</fieldset>';
+    const conditions = (key, title, values) => '<div class="stack"><h3>' + title + '</h3><div class="stack" data-conditions="' + key + '">' +
+      values.map(conditionFields).join("") + '</div><button class="button" type="button" data-add-condition="' + key + '"' +
+      (key === "when" && values.length ? " hidden" : "") + '>+ Condição</button></div>';
+    const selector = step.selector;
+    const caseRow = (value, i) => '<div class="builder-case"><label>Valor do caso<input name="case" value="' +
+      escape(value) + '"></label><button class="button" type="button" data-add-branch="' + i +
+      '">+ Etapa</button><button class="button" type="button" data-remove-case="' + i + '">Remover caso</button></div>';
+    const switchEditor = step.type === "SWITCH" ? '<fieldset class="param-container stack"><legend>Ramificações da decisão</legend>' +
+      '<label>Avaliar<select name="evaluator">' + options([["value-param", "Parâmetro de entrada"], ["javascript", "Expressão JavaScript"]], selector?.evaluator) +
+      '</select></label>' + inputField("expression", "Parâmetro ou expressão", selector?.expression, "required") +
+      '<div data-cases>' + (selector?.cases || []).map(caseRow).join("") + '</div><div class="row">' +
+      button("+ Caso", "case") + '<button class="button" type="button" data-add-branch="-1">+ Etapa no ramo padrão</button></div></fieldset>' : "";
+    const eventPicker = '<div class="webhook-picker" data-webhook-picker>' + inputField("event", "Evento aguardado", step.event,
+      'required role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="builder-webhook-events" placeholder="Busque por evento ou webhook"') +
+      '<div data-webhook-results hidden><ul id="builder-webhook-events" role="listbox" aria-label="Eventos dos webhooks"></ul>' +
+      '<small role="status"></small></div></div>';
+    const settings = step.type === "EVENT" ? eventPicker : '<div class="split">' +
+      (typeFields[step.type] || []).map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>';
+    stepRoot.innerHTML = panel("Configurar etapa", '<form class="panel-body stack">' +
+      '<div class="split">' + inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
+      '<label>Tipo<select name="type" aria-label="Tipo">' + options(types.map(type => [type, type]), step.type) + '</select></label></div>' +
+      settings +
+      dependencies("after", "Executar após") + '<details' + (step.afterAny?.length ? " open" : "") + '><summary>Dependências alternativas</summary>' +
+      dependencies("afterAny", "Executar após qualquer uma") + '</details>' +
+      switchEditor + '<details' + (step.when || step.require?.length ? " open" : "") + '><summary>Condições e ramificações</summary>' +
+      '<div class="builder-details stack">' + conditions("when", "Executar quando", step.when ? [step.when] : []) +
+      conditions("require", "Exigir também", step.require || []) +
+      '<label>Ramo de outra decisão<select data-branch-select>' + options([["", "Selecione uma decisão"], ...others.flatMap(other => other.selector ?
+        [...(other.selector.cases || []).map((label, i) => [other.id + ":" + i, other.id + " · " + label]),
+          [other.id + ":-1", other.id + " · Padrão"]] : [])], "") + '</select></label></div></details>' +
+      parameterFields("input", "Entrada da etapa", step.input || {}, escape) +
+      '<div class="split">' + numbers(mainFields, step) + '</div>' +
+      '<label class="check"><input type="checkbox" name="optional"' + (step.optional ? " checked" : "") + '> Etapa opcional</label>' +
+      '<details><summary>Configuração avançada</summary><div class="builder-details stack"><div class="split">' +
+      numbers(commonFields, step) + '</div><label class="check"><input type="checkbox" name="asyncComplete"' +
+      (step.asyncComplete ? " checked" : "") + '> Conclusão assíncrona</label><label class="check"><input type="checkbox" name="mergeOutputs"' +
+      (step.mergeOutputs ? " checked" : "") + '> Combinar saídas</label>' +
+      parameterFields("options", "Campos específicos do tipo", extra, escape) + '</div></details>' +
+      '<div class="row">' + button("Atualizar grafo", "graph") + button("Remover etapa", "remove", "danger") + '</div></form>');
+    const picker = stepRoot.querySelector("[data-webhook-picker]");
+    if (picker) bindWebhookEvents(picker, loadWebhookEvents, escape);
+    for (const group of stepRoot.querySelectorAll("[data-dependency-list]")) {
+      renderDependencyChoices(group);
+      updateDependencyValues(group);
+    }
+    stepRoot.querySelector("form").addEventListener("submit", event => event.preventDefault());
+  }
+
+  function renderDependencyChoices(group) {
+    const selected = dependencySelection[group.dataset.dependencyList];
+    const query = group.querySelector("[data-dependency-search]").value.trim().toLowerCase();
+    const matches = draft.steps.filter((step, i) => i !== index && step.id.toLowerCase().includes(query));
+    const ids = new Set([...selected, ...matches.slice(0, 20).map(step => step.id)]);
+    group.querySelector("[data-dependency-choices]").innerHTML = [...ids].map(id =>
+      '<label class="check"><input type="checkbox" value="' + escape(id) + '" data-dependency-choice' +
+      (selected.has(id) ? " checked" : "") + '> ' + escape(id) + '</label>').join("") +
+      (matches.length > 20 ? '<small>Refine a busca para ver outras etapas.</small>' : "");
+  }
+
+  function updateDependencyValues(group) {
+    const key = group.dataset.dependencyList;
+    group.querySelector("[data-dependency-values]").innerHTML = [...dependencySelection[key]].map(id =>
+      '<input type="hidden" name="' + key + '" value="' + escape(id) + '">').join("");
+  }
+
+  function render() {
+    renderStructure();
+    renderEditor();
+  }
+
+  function focusStep() {
+    showPane("step");
+    if (getComputedStyle(viewControls).display !== "none") {
+      const heading = stepRoot.querySelector("h2");
+      heading.tabIndex = -1;
+      heading.focus();
+    } else {
+      stepRoot.querySelector('[name="id"]').focus();
+    }
+  }
+
+  function addStep({ from, to, join, branch } = {}) {
+    let count = draft.steps.length + 1;
+    while (draft.steps.some(step => step.id === "etapa-" + count)) count++;
+    const id = "etapa-" + count;
+    const added = { id, type: "SET" };
+    const target = draft.steps.find(step => step.id === to);
+    if (from) added.after = [from];
+    if (join === "any") added.require = [{ path: from + ".status", equals: "COMPLETED" }];
+    const available = new Set();
+    function parents(ref) {
+      if (!ref || available.has(ref)) return;
+      available.add(ref);
+      const node = draft.steps.find(step => step.id === ref);
+      for (const parent of [...(node?.after || []), ...(node?.afterAny || [])]) parents(parent);
+    }
+    parents(from);
+    const sourceStep = draft.steps.find(step => step.id === from);
+    const scope = [...(sourceStep?.require || []), ...(sourceStep?.when ? [sourceStep.when] : []),
+      ...(target?.require || []), ...(target?.when ? [target.when] : [])];
+    for (const condition of scope) {
+      if (![...available].some(ref => switchCaseIndex(condition, ref) !== null)) continue;
+      if (!added.require?.some(item => item.path === condition.path && item.equals === condition.equals)) {
+        (added.require ||= []).push(structuredClone(condition));
+      }
+    }
+    if (branch !== undefined) (added.require ||= []).push({ path: from + ".output.branch", equals: branch });
+    if (target) {
+      const key = join === "any" ? "afterAny" : "after";
+      target[key] = from ? target[key].map(dep => dep === from ? id : dep) : [id];
+    }
+    index = draft.steps.push(added) - 1;
+    render();
+    focusStep();
+  }
+
+  function addCondition(group, condition) {
+    const container = stepRoot.querySelector('[data-conditions="' + group + '"]');
+    container.insertAdjacentHTML("beforeend", conditionFields(condition));
+    if (group === "when") stepRoot.querySelector('[data-add-condition="when"]').hidden = true;
+    container.lastElementChild.querySelector("input").focus();
+  }
+
+  bindParameterFields(root, escape);
+  stepRoot.addEventListener("input", ({ target }) => {
+    if (target.matches("[data-dependency-search]")) renderDependencyChoices(target.closest("[data-dependency-list]"));
+  });
+  stepRoot.addEventListener("change", ({ target }) => {
+    try {
+      if (target.matches("[data-dependency-choice]")) {
+        const group = target.closest("[data-dependency-list]");
+        const selected = dependencySelection[group.dataset.dependencyList];
+        if (target.checked) selected.add(target.value);
+        else selected.delete(target.value);
+        updateDependencyValues(group);
+        return;
+      }
+      if (target.matches("[data-branch-select]") && target.value) {
+        const [from, branch] = target.value.split(":");
+        if (dependencySelection) {
+          dependencySelection.after.add(from);
+          const group = stepRoot.querySelector('[data-dependency-list="after"]');
+          renderDependencyChoices(group);
+          updateDependencyValues(group);
+        } else {
+          const input = [...stepRoot.querySelectorAll('[name="after"]')].find(item => item.value === from);
+          input.checked = true;
+        }
+        addCondition("require", { path: from + ".output.branch", equals: Number(branch) });
+        target.value = "";
+      }
+      if (target.name !== "type") return;
+      const type = target.value;
+      const original = draft.steps[index].type;
+      target.value = original;
+      storeStep();
+      const step = draft.steps[index];
+      if (original === "SWITCH" && caseUsers(step.id).length) throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
+      const config = structuredClone(defaults[type] || {});
+      const { selector, loop, fanout, ...retained } = step;
+      const newKeys = new Set((typeFields[type] || []).map(([key]) => key));
+      for (const [key] of typeFields[original] || []) if (!newKeys.has(key)) delete retained[key];
+      draft.steps[index] = { ...retained, ...config, type, input: { ...config.input, ...step.input } };
+      clearError();
+      render();
+      stepRoot.querySelector('select[name="type"]').focus();
+    } catch (reason) { fail(reason); }
+  });
+
+  function caseUsers(id) {
+    return draft.steps.flatMap(step => [step.when, ...(step.require || [])].filter(item => item && switchCaseIndex(item, id) !== null));
+  }
+
+  root.addEventListener("click", async ({ target }) => {
+    const control = target.closest("button");
+    if (!control) return;
+    if (control.matches("[data-add-workflow-input]")) {
+      const rows = meta.querySelector("[data-workflow-inputs]");
+      rows.insertAdjacentHTML("beforeend", inputRow("", { type: "string" }, false));
+      rows.lastElementChild.querySelector("[data-input-key]").focus();
+      return;
+    }
+    if (control.matches("[data-remove-workflow-input]")) {
+      control.closest("[data-workflow-input]").remove();
+      meta.querySelector("[data-add-workflow-input]").focus();
+      return;
+    }
+    const action = control.dataset.action;
+    const { editNode, insertFrom, insertTo, insertJoin, insertBranch, addCondition: condition, addBranch, removeCase } = control.dataset;
+    if (!action && editNode === undefined && insertJoin === undefined && condition === undefined &&
+      addBranch === undefined && removeCase === undefined && !control.matches("[data-remove-condition]")) return;
+    try {
+      clearError();
+      if (control.matches("[data-remove-condition]")) {
+        const row = control.closest("[data-condition]");
+        const container = row.parentElement;
+        row.remove();
+        const add = container.nextElementSibling;
+        if (container.dataset.conditions === "when") add.hidden = false;
+        add.focus();
+        return;
+      }
+      if (condition !== undefined) {
+        addCondition(condition, { path: "", equals: "" });
+        return;
+      }
+      if (editNode !== undefined || insertJoin !== undefined) {
+        control.closest("batuta-flow")?.setExpanded(false);
+      }
+      const before = draft.steps[index].id;
+      if (action !== "remove") storeStep();
+      const resolveEditedID = id => id === before ? draft.steps[index].id : id;
+      if (editNode !== undefined) {
+        const selected = draft.steps.findIndex(step => step.id === resolveEditedID(editNode));
+        if (selected >= 0) index = selected;
+        render();
+        focusStep();
+        return;
+      }
+      if (insertJoin !== undefined) return addStep({
+        from: resolveEditedID(insertFrom), to: resolveEditedID(insertTo), join: insertJoin,
+        branch: insertBranch === undefined ? undefined : Number(insertBranch),
+      });
+      if (addBranch !== undefined) return addStep({ from: draft.steps[index].id, branch: Number(addBranch) });
+      if (removeCase !== undefined) {
+        const at = Number(removeCase);
+        const step = draft.steps[index];
+        const uses = caseUsers(step.id);
+        if (uses.some(item => switchCaseIndex(item, step.id) === at)) throw new Error("Desassocie as etapas deste caso antes de removê-lo.");
+        step.selector.cases.splice(at, 1);
+        for (const item of uses) if (switchCaseIndex(item, step.id) > at) item.equals--;
+        render();
+        return;
+      }
+      if (action === "case") {
+        const cases = draft.steps[index].selector.cases;
+        let suffix = cases.length + 1;
+        while (cases.includes("caso-" + suffix)) suffix++;
+        cases.push("caso-" + suffix);
+        render();
+        const field = stepRoot.querySelector("[data-cases]").lastElementChild.querySelector("input");
+        field.focus();
+        field.select();
+      }
+      if (action === "add") return addStep();
+      if (action === "graph") render();
+      if (action === "remove") {
+        if (draft.steps.length === 1) throw new Error("O workflow precisa de pelo menos uma etapa.");
+        const { id } = draft.steps[index];
+        if (draft.steps.some(step => step.id !== id &&
+          [step.when, ...(step.require || [])].some(item => item && conditionRef(item.path, id)))) {
+          throw new Error("Remova as condições que referenciam esta etapa antes de excluí-la.");
+        }
+        draft.steps.splice(index, 1);
+        if (draft.layout) delete draft.layout[id];
+        for (const step of draft.steps) {
+          if (step.after) step.after = step.after.filter(dep => dep !== id);
+          if (step.afterAny) step.afterAny = step.afterAny.filter(dep => dep !== id);
+        }
+        index = Math.min(index, draft.steps.length - 1);
+        render();
+        focusStep();
+      }
+      if (action === "publish" || action === "validate") {
+        meta.closest("details").open = true;
+        if (!meta.checkValidity()) {
+          showPane("workflow");
+          meta.reportValidity();
+          return;
+        }
+        const data = new FormData(meta);
+        draft.name = data.get("name").trim();
+        draft.version = Number(data.get("version"));
+        draft.description = data.get("description");
+        for (const key of ["output", "variables"]) draft[key] = readCollection(meta.querySelector('[data-parameters="' + key + '"]'));
+        const chosenSettings = readCollection(meta.querySelector('[data-parameters="workflow-settings"]'));
+        for (const key of workflowSettings) delete draft[key];
+        for (const [key, value] of Object.entries(chosenSettings)) {
+          if (!workflowSettings.has(key)) {
+            throw new Error("Configuração de workflow desconhecida: " + key + ".");
+          }
+          draft[key] = value;
+        }
+        if (visualInputs) {
+          const schema = readInputSchema();
+          if (schema) draft.inputSchema = schema;
+        }
+        control.disabled = true;
+        if (action === "validate") {
+          const validation = await api("/api/workflows/validate", "POST", draft);
+          if (!validation.canPublish) throw new Error("A definição é válida. Escolha um número de versão disponível para publicar.");
+          announce(validation.warnings.length ? validation.warnings.join(" · ") : "Definição válida.");
+          return;
+        }
+        const project = data.get("project");
+        const assign = source ? project !== workflowProject : Boolean(project);
+        const assignment = assign ? "?project=" + encodeURIComponent(project) : "";
+        const saved = await api("/api/workflows/" + encodeURIComponent(draft.name) + "/" + draft.version + assignment, "PUT", draft);
+        announce("Versão publicada.");
+        location.hash = link(saved);
+      }
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      control.disabled = false;
+    }
+  });
+
+  meta.addEventListener("submit", event => event.preventDefault());
+  render();
+}

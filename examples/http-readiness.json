@@ -1,0 +1,48 @@
+{
+  "name": "http-prontidao",
+  "version": 1,
+  "description": "Consulta a prontidão de um serviço HTTP e registra o estado das dependências.",
+  "steps": [
+    {
+      "id": "consultar-prontidao",
+      "type": "HTTP",
+      "timeoutSeconds": 25,
+      "input": {
+        "http_request": {
+          "uri": "https://servico.example/readyz",
+          "method": "GET",
+          "acceptableStatusCodes": [200, 503]
+        }
+      }
+    },
+    {
+      "id": "resumir",
+      "type": "SET",
+      "after": ["consultar-prontidao"],
+      "input": {
+        "endpoint": "https://servico.example/readyz",
+        "http_status": "${consultar-prontidao.output.response.statusCode}",
+        "ready": "${consultar-prontidao.output.response.body.ready}",
+        "db": "${consultar-prontidao.output.response.body.db}",
+        "broker": "${consultar-prontidao.output.response.body.broker}"
+      }
+    },
+    {
+      "id": "marcar-indisponibilidade",
+      "type": "TERMINATE",
+      "after": ["resumir"],
+      "when": {"path": "resumir.output.http_status", "equals": 503},
+      "input": {
+        "status": "FAILED",
+        "output": "${resumir.output}"
+      }
+    }
+  ],
+  "output": {
+    "endpoint": "${resumir.output.endpoint}",
+    "http_status": "${resumir.output.http_status}",
+    "ready": "${resumir.output.ready}",
+    "db": "${resumir.output.db}",
+    "broker": "${resumir.output.broker}"
+  }
+}

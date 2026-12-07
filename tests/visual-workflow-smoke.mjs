@@ -1,0 +1,337 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
+const base = process.env.BATUTA_URL || "http://127.0.0.1:14925";
+const token = process.env.BATUTA_ADMIN_TOKEN;
+assert(token);
+const name = "visual-smoke-" + Date.now();
+const browser = await chromium.launch({
+  headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
+});
+const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+page.setDefaultTimeout(12000);
+const errors = [];
+page.on("pageerror", error => errors.push(error.message));
+
+async function api(path, method = "GET", body, status = 200) {
+  const response = await fetch(base + path, {
+    method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const value = await response.text();
+  assert.equal(response.status, status, value);
+  return value ? JSON.parse(value) : null;
+}
+
+const workflow = "/api/workflows/" + name + "/1";
+const flow = page.locator("batuta-flow");
+const node = id => flow.getByRole("button", { name: "Editar etapa " + id, exact: true });
+const field = name => page.getByLabel(name, { exact: true });
+const button = name => page.getByRole("button", { name, exact: true });
+const fields = name => page.getByRole("group", { name, exact: true });
+const step = page.locator("#builder-step");
+const viewport = flow.locator(".flow-scroll");
+
+async function panBackground() {
+  const position = () => viewport.evaluate(element => [element.scrollLeft, element.scrollTop]);
+  const before = await position();
+  const graph = flow.locator(".graph");
+  const layout = () => graph.locator("[data-ref]").evaluateAll(nodes => nodes.map(node => node.getAttribute("style")));
+  const layoutBefore = await layout();
+  const point = await viewport.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    for (let y = element.clientHeight - 100; y > 10; y -= 32) {
+      for (let x = element.clientWidth - 100; x > 10; x -= 32) {
+        const target = document.elementFromPoint(rect.left + x, rect.top + y);
+        if (element.contains(target) && !target.closest("[data-ref]")) return [rect.left + x, rect.top + y];
+      }
+    }
+    throw new Error("Sem fundo livre para arrastar");
+  });
+  await page.mouse.move(...point);
+  await page.mouse.down();
+  await page.mouse.move(point[0] + 60, point[1] + 40, { steps: 6 });
+  await page.mouse.up();
+  assert.deepEqual(await position(), [before[0] - 60, before[1] - 40]);
+  assert.deepEqual(await layout(), layoutBefore);
+}
+
+try {
+  await page.goto(base + "/#/projects");
+  await field("Token de acesso").fill(token);
+  await button("Entrar").click();
+  await button("+ Novo projeto").click();
+  await field("ID do projeto").fill(name);
+  await field("Nome do projeto").fill("Operações " + name);
+  await button("Salvar projeto").click();
+  await page.getByRole("link", { name: "Operações " + name, exact: true }).click();
+  await page.getByRole("link", { name: "+ Novo workflow" }).click();
+  assert.equal(await field("Projeto").inputValue(), name);
+  await field("Nome do workflow").fill(name);
+  await viewport.scrollIntoViewIfNeeded();
+  await panBackground();
+  await flow.getByRole("button", { name: "Redefinir zoom" }).click();
+  await button("Expandir diagrama").click();
+  await panBackground();
+  await button("Fechar modo expandido").click();
+  await flow.getByRole("button", { name: "Redefinir zoom" }).click();
+  await page.getByText("Entradas do workflow", { exact: true }).click();
+  await button("+ Entrada").click();
+  await field("Nome do parâmetro").fill("choice");
+  await field("Obrigatório").check();
+
+  await flow.getByRole("button", { name: "Adicionar após iniciar", exact: true }).click();
+  await field("ID da etapa").fill("decidir");
+  await field("Tipo").selectOption("SWITCH");
+  await button("+ Caso").click();
+  await field("Valor do caso").fill("aprovado");
+  await button("Atualizar grafo").click();
+  const outputs = flow.getByRole("list", { name: "Saídas de decidir" });
+  await outputs.getByRole("button", { name: "Adicionar etapa no ramo aprovado de decidir" }).click();
+  await field("ID da etapa").fill("saida-aprovada");
+  const input = fields("Entrada da etapa");
+  await input.getByRole("button", { name: "+ Parâmetro", exact: true }).click();
+  await input.getByLabel("Chave", { exact: true }).fill("resultado");
+  await input.getByLabel("Valor", { exact: true }).fill("sim");
+  await input.getByRole("button", { name: "+ Parâmetro", exact: true }).click();
+  const nested = input.locator(":scope > [data-parameter-rows] > [data-parameter]").last();
+  await nested.getByLabel("Chave", { exact: true }).fill("detalhe");
+  await nested.getByLabel("Tipo do valor").selectOption("object");
+  await nested.getByRole("button", { name: "+ Parâmetro", exact: true }).click();
+  const detail = nested.locator("[data-parameter]").last();
+  await detail.getByLabel("Chave", { exact: true }).fill("codigo");
+  await detail.getByLabel("Tipo do valor").selectOption("number");
+  await detail.getByLabel("Valor", { exact: true }).fill("7");
+  await node("decidir").click();
+  await button("+ Caso").click();
+  await field("Valor do caso").last().fill("sem-etapa");
+  await button("Atualizar grafo").click();
+  await outputs.getByRole("button", { name: "Adicionar etapa no ramo Padrão de decidir" }).click();
+  await field("ID da etapa").fill("saida-padrao");
+  await node("decidir").click();
+  await flow.getByRole("button", { name: "Inserir entre iniciar e decidir", exact: true }).click();
+  await field("ID da etapa").fill("revisar");
+  await field("Tipo").selectOption("HUMAN");
+  await node("decidir").click();
+  assert.equal(await step.getByLabel("revisar", { exact: true }).isChecked(), true);
+  assert.deepEqual(await outputs.locator("[data-flow-port]").evaluateAll(ports => ports.map(port => port.dataset.flowPort)), ["0", "1", "-1"]);
+  const edges = JSON.parse(await flow.getAttribute("data-edges")).filter(edge => edge.from === "decidir");
+  assert.deepEqual(edges.map(({ to, port }) => [to, port]), [["saida-aprovada", 0], ["saida-padrao", -1]]);
+  await outputs.getByRole("button", { name: "Adicionar etapa no ramo sem-etapa de decidir" }).waitFor();
+  await flow.locator('[data-ref="saida-aprovada"]').scrollIntoViewIfNeeded();
+  await flow.getByRole("button", { name: "Inserir entre decidir e saida-aprovada", exact: true }).click();
+  await field("ID da etapa").fill("verificar-aprovacao");
+  await button("Atualizar grafo").click();
+
+  await page.getByText("Saída e variáveis", { exact: true }).click();
+  const output = fields("Saída da execução");
+  await output.getByRole("button", { name: "+ Parâmetro", exact: true }).click();
+  await output.getByLabel("Chave", { exact: true }).fill("caso");
+  await output.getByLabel("Tipo do valor").selectOption("reference");
+  await output.getByLabel("Caminho da referência").fill("decidir.output.selectedCase");
+  const grip = flow.getByRole("button", { name: "Mover etapa iniciar", exact: true });
+  const embedded = await viewport.boundingBox();
+  await button("Expandir diagrama").click();
+  const expanded = page.getByRole("dialog", { name: "Diagrama do workflow" });
+  await expanded.waitFor();
+  const larger = await viewport.boundingBox();
+  assert(larger.width > embedded.width && larger.height > embedded.height);
+  await grip.scrollIntoViewIfNeeded();
+  const gripBox = await grip.boundingBox();
+  assert(gripBox);
+  const dragX = gripBox.x + gripBox.width / 2;
+  const dragY = gripBox.y + gripBox.height / 2;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX + 38, dragY + 64, { steps: 8 });
+  await page.mouse.up();
+  await flow.locator(".graph[data-manual]").waitFor();
+  const nodePosition = async (root, ref) => root.locator('[data-ref="' + ref + '"]').evaluate(element => ({
+    x: parseInt(element.style.getPropertyValue("--node-x"), 10),
+    y: parseInt(element.style.getPropertyValue("--node-y"), 10),
+  }));
+  const dragged = await nodePosition(flow, "iniciar");
+  assert(dragged.x >= 72 && dragged.y >= 70, JSON.stringify(dragged));
+  await grip.press("Shift+ArrowDown");
+  const savedPosition = await nodePosition(flow, "iniciar");
+  assert.deepEqual(savedPosition, { x: dragged.x, y: dragged.y + 40 });
+  await page.keyboard.press("Escape");
+  await expanded.waitFor({ state: "hidden" });
+  assert.deepEqual(await nodePosition(flow, "iniciar"), savedPosition);
+  await button("Expandir diagrama").click();
+  await node("iniciar").click();
+  await expanded.waitFor({ state: "hidden" });
+  assert.equal(await field("ID da etapa").inputValue(), "iniciar");
+  await button("Validar").click();
+  await page.getByText("Definição válida.", { exact: true }).waitFor();
+  await button("Publicar versão").click();
+  await page.getByRole("heading", { name, exact: true }).waitFor();
+
+  const definition = await api(workflow);
+  assert.deepEqual(definition.layout.iniciar, savedPosition);
+  assert.deepEqual(await nodePosition(flow, "iniciar"), savedPosition);
+  assert.equal(await flow.getByRole("button", { name: "Mover etapa iniciar" }).count(), 0);
+  assert.equal(definition.inputSchema.schema.properties.choice.type, "string");
+  assert.deepEqual(definition.inputSchema.schema.required, ["choice"]);
+  assert.deepEqual(definition.steps.find(s => s.id === "decidir").after, ["revisar"]);
+  assert.deepEqual(definition.steps.find(s => s.id === "revisar").after, ["iniciar"]);
+  assert.deepEqual(definition.steps.find(s => s.id === "saida-aprovada").input, { resultado: "sim", detalhe: { codigo: 7 } });
+  assert.deepEqual(definition.steps.find(s => s.id === "saida-aprovada").require, [{ path: "decidir.output.branch", equals: 0 }]);
+  assert.deepEqual(definition.steps.find(s => s.id === "saida-aprovada").after, ["verificar-aprovacao"]);
+  assert.deepEqual(definition.steps.find(s => s.id === "verificar-aprovacao").require, [{ path: "decidir.output.branch", equals: 0 }]);
+  assert.deepEqual(definition.steps.find(s => s.id === "saida-padrao").require, [{ path: "decidir.output.branch", equals: -1 }]);
+  assert.deepEqual(definition.output, { caso: "${decidir.output.selectedCase}" });
+  assert.deepEqual((await api("/api/projects")).find(p => p.id === name).workflows, [name]);
+  await page.getByRole("link", { name: "Operações " + name, exact: true }).click();
+  await page.getByRole("link", { name, exact: true }).waitFor();
+
+  for (const choice of ["aprovado", "reprovado"]) {
+    const run = await api(workflow + "/start", "POST", { input: { choice } }, 201);
+    await page.goto(base + "/#/runs/" + run.id);
+    await flow.locator('[data-ref="revisar"][data-status="WAITING"]').waitFor();
+    assert.equal(await flow.locator("[data-edit-node], [data-insert-join], [data-move-node]").count(), 0);
+    assert.deepEqual(await nodePosition(flow, "iniciar"), savedPosition);
+    const inspector = page.getByRole("region", { name: "Detalhes da etapa" });
+    const pending = flow.getByRole("button", { name: "Ver etapa decidir", exact: true });
+    await pending.scrollIntoViewIfNeeded();
+    const pageTop = await page.evaluate(() => scrollY);
+    await pending.click();
+    await inspector.getByRole("heading", { name: "decidir", exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => scrollY), pageTop);
+    assert.equal(await pending.getAttribute("aria-expanded"), "true");
+    await inspector.getByText("A etapa ainda não iniciou.", { exact: false }).waitFor();
+    await inspector.getByRole("button", { name: "Fechar detalhes" }).click();
+    await button("Expandir diagrama").click();
+    await expanded.waitFor();
+    await flow.getByRole("button", { name: "Redefinir zoom" }).click();
+    await panBackground();
+    const waiting = await api("/api/runs/" + run.id);
+    await flow.getByRole("link", { name: /^revisar\b/ }).click();
+    await inspector.getByRole("heading", { name: "Entrada", exact: true }).waitFor();
+    assert.equal(await expanded.isVisible(), true);
+    await api("/api/tasks/" + waiting.tasks.revisar[0].id + "/resolve", "POST", { output: { conferido: true } });
+    const winner = choice === "aprovado" ? "saida-aprovada" : "saida-padrao";
+    const ignored = winner === "saida-padrao" ? "saida-aprovada" : "saida-padrao";
+    await flow.locator('[data-ref="' + winner + '"][data-status="COMPLETED"]').waitFor();
+    await flow.locator('[data-ref="' + ignored + '"][data-status="SKIPPED"]').waitFor();
+    assert.equal(await expanded.isVisible(), true);
+    await inspector.locator("pre").filter({ hasText: '"conferido": true' }).waitFor();
+    await button("Fechar modo expandido").click();
+    await expanded.waitFor({ state: "hidden" });
+    const selected = choice === "aprovado" ? "0" : "-1";
+    await outputs.locator('[data-flow-port="' + selected + '"][data-branch-state="selected"]').waitFor();
+    assert.equal(await outputs.getByRole("button").count(), 0);
+    assert.equal(await outputs.locator('[data-branch-state="unselected"]').count(), 2);
+    const completed = await api("/api/runs/" + run.id);
+    assert.equal(completed.output.caso, choice);
+    await page.goto(base + "/#/runs/" + run.id + "/" + waiting.tasks.revisar[0].id);
+    await inspector.locator("pre").filter({ hasText: '"conferido": true' }).waitFor();
+  }
+
+  await page.goto(base + "/#/workflows/edit/" + name + "/1");
+  await flow.locator(".graph[data-manual]").waitFor();
+  await button("Organizar automaticamente").click();
+  assert.equal(await flow.locator(".graph[data-manual]").count(), 0);
+  const invalidLayout = { ...definition, layout: { ausente: { x: 8, y: 8 } } };
+  await api("/api/workflows/validate", "POST", invalidLayout, 400);
+
+  const child = name + "-child";
+  const operators = name + "-operators";
+  await api("/api/workflows/" + child + "/1", "PUT", { steps: [{ id: "entregar", type: "NOOP" }] }, 201);
+  await api("/api/workflows/" + operators + "/1", "PUT", {
+    steps: [
+      { id: "paralelo", type: "FORK_JOIN_DYNAMIC", fanout: {}, input: { forkTaskWorkflow: child, forkTaskInputs: [{}, {}] } },
+      { id: "repetir", type: "DO_WHILE", input: { items: [1] }, loop: { body: [
+        { id: "passo-a", type: "NOOP" }, { id: "passo-b", type: "NOOP", after: ["passo-a"] },
+      ] } },
+      { id: "juntar", type: "JOIN", after: ["paralelo", "repetir"] },
+      { id: "manual", type: "HUMAN", after: ["juntar"] },
+      { id: "alternativa", type: "EXCLUSIVE_JOIN", afterAny: ["juntar", "manual"] },
+      { id: "filha", type: "SUB_WORKFLOW", workflow: child, after: ["alternativa"] },
+      { id: "aguardar", type: "WAIT", seconds: 2, after: ["filha"] },
+      { id: "encerrar", type: "TERMINATE", after: ["manual", "aguardar"] },
+    ],
+  }, 201);
+  await page.goto(base + "/#/workflows/" + operators + "/1");
+  const typed = id => flow.locator('[data-ref="' + id + '"]');
+  const inputs = (label, ref) => flow.getByRole("list", { name: label + " de " + ref, exact: true });
+  await inputs("Todas as entradas", "juntar").waitFor();
+  assert.deepEqual(await inputs("Todas as entradas", "juntar").getByRole("listitem").allTextContents(), ["paralelo", "repetir"]);
+  assert.deepEqual(await inputs("Entradas alternativas", "alternativa").getByRole("listitem").allTextContents(), ["juntar", "manual"]);
+  await typed("paralelo").getByText("Ramos definidos na execução").waitFor();
+  await typed("repetir").getByText(/Corpo do loop/).click();
+  await typed("repetir").getByText("NOOP · Após passo-a").waitFor();
+  await typed("aguardar").getByText(/WAIT · 2 s/).waitFor();
+  await typed("manual").getByText(/Aprovação manual/).waitFor();
+  await typed("encerrar").getByText(/Encerra a execução/).waitFor();
+  const operatorRun = await api("/api/workflows/" + operators + "/1/start", "POST", { input: {} }, 201);
+  await page.goto(base + "/#/runs/" + operatorRun.id);
+  await typed("paralelo").getByText("2 ramos gerados", { exact: true }).click();
+  assert.equal(await typed("paralelo").getByRole("link", { name: "branch-0", exact: true }).count(), 1);
+  await typed("repetir").getByText(/Iteração 1/).waitFor();
+  const childRun = typed("filha").getByRole("link", { name: "Abrir execução filha", exact: true });
+  await childRun.waitFor();
+  const waiting = await api("/api/runs/" + operatorRun.id);
+  await api("/api/tasks/" + waiting.tasks.manual[0].id + "/resolve", "POST", { output: {} });
+  await flow.locator('[data-ref="encerrar"][data-status="COMPLETED"]').waitFor();
+  assert.equal(await typed("paralelo").locator("details[open]").count(), 1);
+
+  await api("/api/workflows/" + name + "/project", "PUT", { project: name + "-missing" }, 404);
+  await api("/api/workflows/" + name + "/project", "PUT", { project: "" }, 204);
+  assert.deepEqual((await api("/api/projects")).find(p => p.id === name).workflows, []);
+
+  await api("/api/webhooks/" + name + "-checkout", "PUT", { event: "pagamento.confirmado", enabled: true });
+  await api("/api/webhooks/" + name + "-segundo", "PUT", { event: "pagamento.confirmado", enabled: true });
+  await api("/api/webhooks/" + name + "-cancelado", "PUT", { event: "pagamento.cancelado", enabled: false });
+  await page.goto(base + "/#/workflows/new");
+  await field("Nome do workflow").fill(name + "-event");
+  await field("Tipo").selectOption("EVENT");
+  const event = page.getByRole("combobox", { name: "Evento aguardado" });
+  await event.click();
+  const suggestion = page.getByRole("option", { name: /pagamento.confirmado/ });
+  await suggestion.waitFor();
+  assert.equal(await suggestion.count(), 1);
+  assert.equal(await page.getByRole("option", { name: /pagamento.cancelado/ }).count(), 0);
+  await event.fill("checkout");
+  await event.press("ArrowDown");
+  await event.press("Enter");
+  assert.equal(await event.inputValue(), "pagamento.confirmado");
+  await event.fill("evento.de.outro.sistema");
+  await button("Atualizar grafo").click();
+  assert.equal(await event.inputValue(), "evento.de.outro.sistema");
+  await event.fill("confirmado");
+  await suggestion.click();
+  assert.equal(await event.inputValue(), "pagamento.confirmado");
+  await button("Publicar versão").click();
+  await page.getByRole("heading", { name: name + "-event", exact: true }).waitFor();
+  assert.equal((await api("/api/workflows/" + name + "-event/1")).steps[0].event, "pagamento.confirmado");
+
+  const large = "/api/workflows/" + name + "-large/1";
+  await api(large, "PUT", { steps: Array.from({ length: 200 }, (_, index) => ({
+    id: "etapa-" + String(index + 1).padStart(4, "0"), type: "SET", input: { item: index + 1 },
+  })) }, 201);
+  const largeRun = await api(large + "/start", "POST", { input: {} }, 201);
+  await page.goto(base + "/#/runs/" + largeRun.id);
+  await button("Próxima").click();
+  await page.getByText("26–50 de 200", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-timing-id]").count(), 25);
+  const lookup = page.getByRole("searchbox", { name: "Buscar etapa ou tentativa" });
+  await lookup.fill("etapa-0200");
+  await page.getByRole("link", { name: "Abrir tentativa 1 de etapa-0200" }).click();
+  const inspector = page.getByRole("region", { name: "Detalhes da etapa" });
+  await inspector.getByRole("heading", { name: "etapa-0200" }).waitFor();
+  await inspector.locator("pre").filter({ hasText: '"item": 200' }).first().waitFor();
+  assert.equal(await page.locator("[data-timing-id]").count(), 1);
+  assert.equal(await page.locator("[data-run-history] li").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert((await inspector.boundingBox()).width < 390);
+  await inspector.getByRole("button", { name: "Fechar detalhes" }).click();
+  await inspector.waitFor({ state: "hidden" });
+
+  assert.deepEqual(errors, []);
+  console.log("OK: editor, painel de tentativa ao vivo, paginação de 200 etapas e layout móvel");
+} finally {
+  await browser.close();
+}

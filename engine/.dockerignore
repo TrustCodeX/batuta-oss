@@ -1,0 +1,7 @@
+**
+!go.mod
+!go.sum
+!openapi.json
+!*.go
+!rpc/
+!rpc/*.go

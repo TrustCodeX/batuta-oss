@@ -1,0 +1,64 @@
+syntax = "proto3";
+package batuta.v1;
+option go_package = "trustcode.me/batuta/engine/rpc";
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+
+service Workers {
+  rpc Poll(PollRequest) returns (PollResponse);
+  rpc Heartbeat(TaskUpdate) returns (google.protobuf.Empty);
+  rpc AppendLog(TaskUpdate) returns (google.protobuf.Empty);
+  rpc Complete(TaskUpdate) returns (google.protobuf.Empty);
+  rpc Fail(TaskUpdate) returns (google.protobuf.Empty);
+}
+
+service Workflows {
+  rpc Start(StartRequest) returns (google.protobuf.Struct);
+  rpc Get(WorkflowRequest) returns (google.protobuf.Struct);
+  rpc Watch(WorkflowRequest) returns (stream google.protobuf.Struct);
+}
+
+message PollRequest {
+  string queue = 1;
+  string domain = 2;
+  string worker_id = 3;
+  uint32 count = 4;
+  uint32 wait_ms = 5;
+}
+
+message Claim {
+  string run_id = 1;
+  string task_id = 2;
+  string task_reference = 3;
+  string lease = 4;
+  uint32 attempt = 5;
+  google.protobuf.Struct input = 6;
+  int64 lease_until_unix_ms = 7;
+  int64 deadline_unix_ms = 8;
+}
+
+message PollResponse {
+  repeated Claim claims = 1;
+}
+
+message TaskUpdate {
+  string task_id = 1;
+  string lease = 2;
+  google.protobuf.Struct output = 3;
+  string message = 4;
+}
+
+message StartRequest {
+  string workflow = 1;
+  int32 version = 2;
+  google.protobuf.Struct input = 3;
+  string correlation_id = 4;
+  map<string, string> task_to_domain = 5;
+  int32 priority = 6;
+  string idempotency_key = 7;
+}
+
+message WorkflowRequest {
+  string run_id = 1;
+}

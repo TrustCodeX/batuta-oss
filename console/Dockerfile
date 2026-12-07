@@ -1,0 +1,22 @@
+ARG REGISTRY=docker.io
+ARG BASE_REPOSITORY=library
+ARG NGINX_IMAGE=${REGISTRY}/${BASE_REPOSITORY}/nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+FROM ${NGINX_IMAGE} AS runner-prod
+ARG BATUTA_VERSION=dev
+ARG BATUTA_REVISION=unknown
+LABEL org.opencontainers.image.version=$BATUTA_VERSION org.opencontainers.image.revision=$BATUTA_REVISION
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY index.html /usr/share/nginx/html/index.html
+COPY app.js flow.js builder.js fields.js management.js style.css /tmp/batuta-assets/
+RUN set -eu; \
+    sed -i -e '/^user /d' -E -e 's|^[[:space:]]*pid[[:space:]]+[^;]+;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf; \
+    root=/usr/share/nginx/html; \
+    cd /tmp/batuta-assets; \
+    digest="$(sha256sum *.js *.css | sha256sum | cut -c1-20)"; \
+    mkdir -p "$root/assets/$digest"; \
+    mv ./* "$root/assets/$digest/"; \
+    sed -i -e "s|/style.css|/assets/$digest/style.css|" -e "s|/app.js|/assets/$digest/app.js|" "$root/index.html"; \
+    rmdir /tmp/batuta-assets
+USER 101:101
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1

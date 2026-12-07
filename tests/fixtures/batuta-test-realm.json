@@ -1,0 +1,104 @@
+{
+  "realm": "batuta-test",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [
+    {
+      "name": "batuta-admin"
+    },
+    {
+      "name": "batuta-viewer"
+    }
+  ],
+  "users": [
+    {
+      "username": "operador",
+      "enabled": true,
+      "firstName": "operador",
+      "lastName": "Teste",
+      "email": "operador@example.test",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "batuta-oidc-fixture-2026",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/batuta-admin"
+      ]
+    },
+    {
+      "username": "consulta",
+      "enabled": true,
+      "firstName": "consulta",
+      "lastName": "Teste",
+      "email": "consulta@example.test",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "batuta-oidc-fixture-2026",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/batuta-viewer"
+      ]
+    },
+    {
+      "username": "sem-acesso",
+      "enabled": true,
+      "firstName": "sem-acesso",
+      "lastName": "Teste",
+      "email": "sem-acesso@example.test",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "batuta-oidc-fixture-2026",
+          "temporary": false
+        }
+      ],
+      "groups": []
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "batuta",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "batuta-test-only-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:14939/api/auth/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:14939"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "Batuta groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ]
+}
