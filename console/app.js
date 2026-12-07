@@ -698,15 +698,22 @@ async function workflow(root, name, version) {
   if (!root.isConnected) return;
   const versions = versionList?.items || [];
   const project = workflowProject(projects, name);
-  root.innerHTML = head(d.name, 'Versão ' + d.version + ' · ' + badge(d.archived ? "ARCHIVED" : "ACTIVE") +
-    (project ? ' · <a class="text-link" href="' + projectLink(project.id) + '">' + escape(project.name) + '</a>' : ' · Sem projeto'),
+  const admin = isAdmin();
+  const secondaryActions = button("Exportar JSON", "export") +
+    (versions.length > 1 ? button("Comparar versões", "compare") : "") + (admin ?
+      '<a class="button" href="' + builderLink(d) + '">Editar no construtor</a>' +
+      button("Nova versão JSON", "version") + button("Alterar projeto", "change-project") + button("Simular", "simulate") +
+      '<div class="workflow-danger-actions">' + (d.archived ? button("Excluir versão", "delete-definition", "danger") :
+        button("Arquivar", "archive", "danger")) + '</div>' : "");
+  root.innerHTML = '<header class="workflow-header"><h1>' + escape(d.name) + '</h1><p class="workflow-meta">Versão ' +
+    d.version + ' · ' + badge(d.archived ? "ARCHIVED" : "ACTIVE") +
+    (project ? ' · <a class="text-link" href="' + projectLink(project.id) + '">' + escape(project.name) + '</a>' : ' · Sem projeto') +
+    '</p>' + (d.description ? '<p class="workflow-description">' + escape(d.description) + '</p>' : "") +
+    '<div class="workflow-actions row" role="group" aria-label="Ações do workflow">' +
+    (admin && !d.archived ? button("Iniciar execução", "start", "primary") : "") +
     '<a class="button" href="' + workflowRunsLink(d.name) + '">Ver execuções</a>' +
-    button("Exportar JSON", "export") + (versions.length > 1 ? button("Comparar versões", "compare") : "") +
-    (isAdmin() ? '<a class="button" href="' + builderLink(d) + '">Editar no construtor</a>' +
-    button("Nova versão JSON", "version") + button("Alterar projeto", "change-project") + button("Simular", "simulate") + (!d.archived ?
-      button("Arquivar", "archive", "danger") + button("Iniciar execução", "start", "primary") :
-      button("Excluir versão", "delete-definition", "danger")) : "")) +
-    (d.description ? '<p style="margin-bottom:16px">' + escape(d.description) + '</p>' : "") +
+    '<details class="workflow-more"><summary class="button">Mais ações</summary>' +
+    '<div class="workflow-more-actions">' + secondaryActions + '</div></details></div></header>' +
     (concurrency ? panel("Concorrência de execuções", '<div class="panel-body row"><span>Limite <strong>' +
       (concurrency.limit || "Ilimitado") + '</strong></span><span>Ativas <strong>' + concurrency.active +
       '</strong></span><span>Na fila <strong>' + concurrency.queued + '</strong></span></div>',
@@ -718,6 +725,23 @@ async function workflow(root, name, version) {
       item.steps, badge(item.archived ? "ARCHIVED" : "ACTIVE"),
     ]), empty("Nenhuma versão publicada"))) : "") +
     panel("Definição JSON", '<div class="panel-body">' + pre(d) + '</div>');
+  const more = root.querySelector(".workflow-more");
+  const summary = more.querySelector("summary");
+  more.addEventListener("keydown", event => {
+    if (event.key === "Escape" && more.open) {
+      event.preventDefault();
+      more.open = false;
+      summary.focus();
+    }
+  });
+  more.addEventListener("focusout", event => {
+    if (!more.contains(event.relatedTarget)) more.open = false;
+  });
+  more.querySelector(".workflow-more-actions").addEventListener("click", event => {
+    if (!event.target.closest("button, a")) return;
+    if (more.contains(document.activeElement)) summary.focus();
+    more.open = false;
+  });
   action(root, "compare", () => compareVersions(d, versions));
   action(root, "workflow-concurrency", async () => {
     const current = await api(concurrencyPath);

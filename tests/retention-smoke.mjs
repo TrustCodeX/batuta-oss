@@ -46,6 +46,7 @@ try {
   for (const id of ids) assert.equal((await request("/api/runs/" + id)).status, 404);
   assert.equal((await request(path + "/archive", "POST")).status, 204);
   await page.goto(base + "/#/workflows/" + name + "/1");
+  await page.getByText("Mais ações", { exact: true }).click();
   await page.getByRole("button", { name: "Excluir versão", exact: true }).click();
   await page.getByRole("dialog", { name: "Excluir versão" })
     .getByRole("button", { name: "Excluir versão", exact: true }).click();

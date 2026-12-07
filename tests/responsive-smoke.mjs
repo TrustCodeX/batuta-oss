@@ -89,6 +89,34 @@ try {
     assert.equal(await menu.isVisible(), width <= 920);
   }
 
+  const shortName = "w-" + Date.now();
+  await write("/api/workflows/" + shortName + "/1", "PUT", { steps: [{ id: "prepare", type: "NOOP" }] }, 201);
+  for (const width of [280, 360, 720, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    const positions = [];
+    for (const workflow of [shortName, name]) {
+      await open("workflows/" + workflow + "/1");
+      const actions = page.getByRole("group", { name: "Ações do workflow" });
+      const start = actions.getByRole("button", { name: "Iniciar execução" });
+      const history = actions.getByRole("link", { name: "Ver execuções" });
+      const more = actions.getByText("Mais ações", { exact: true });
+      const exportJSON = actions.getByRole("button", { name: "Exportar JSON" });
+      const bar = await actions.boundingBox();
+      positions.push(await Promise.all([start, history, more].map(async control => {
+        const box = await control.boundingBox();
+        return [box.x - bar.x, box.y - bar.y];
+      })));
+      assert(!await exportJSON.isVisible());
+      await more.press("Enter");
+      await exportJSON.waitFor();
+      await checkWidth("workflow actions open");
+      await exportJSON.press("Escape");
+      assert(!await exportJSON.isVisible());
+      assert(await more.evaluate(element => document.activeElement === element));
+    }
+    assert.deepEqual(positions[0], positions[1], "workflow names must not rearrange the action controls");
+  }
+
   await page.setViewportSize({ width: 360, height: 780 });
   await open("workflows/new");
   const workflowName = page.getByLabel("Nome do workflow");
