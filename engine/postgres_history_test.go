@@ -136,3 +136,33 @@ func TestPostgresHistoryMatchesFileFiltersAndDeletion(t *testing.T) {
 		t.Fatalf("deleted row appears in PostgreSQL history: %v", items)
 	}
 }
+
+func TestPostgresScopedClientsAccessLoopIterations(t *testing.T) {
+	dsn := os.Getenv("BATUTA_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BATUTA_TEST_DATABASE_URL not set")
+	}
+	connection, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	schema := "batuta_test_" + newID()
+	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP SCHEMA " + schema + " CASCADE")
+	query := connection.Query()
+	query.Set("search_path", schema)
+	connection.RawQuery = query.Encode()
+	store, err := openPostgres(connection.String(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	checkScopedClientsAccessLoopIterations(t, store)
+}

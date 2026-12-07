@@ -437,26 +437,14 @@ func runView(run *Run) Object {
 }
 
 func (a *api) conductorRun(w http.ResponseWriter, r *http.Request) error {
-	id := r.PathValue("id")
-	actor := authenticatedPrincipal(r)
-	view := func(run *Run) any {
-		if run == nil || !actor.allowsWorkflow(run.Definition.Name) {
-			return nil
-		}
-		return compatibleRun(run, r.URL.Query().Get("includeTasks") != "false")
-	}
-	if a.store.pg == nil {
-		return a.show(w, func(s *State) any { return view(s.Runs[id]) })
-	}
-	run, err := a.store.postgresRun(r.Context(), id)
+	run, err := a.store.readScopedRun(r.Context(), r.PathValue("id"), authenticatedPrincipal(r))
 	if err != nil {
 		return err
 	}
-	result := view(run)
-	if result == nil {
+	if run == nil {
 		return problem(404, "registro não encontrado")
 	}
-	respond(w, 200, result)
+	respond(w, 200, compatibleRun(run, r.URL.Query().Get("includeTasks") != "false"))
 	return nil
 }
 
@@ -471,7 +459,7 @@ func (a *api) conductorSearch(w http.ResponseWriter, r *http.Request) error {
 	return a.show(w, func(s *State) any {
 		results := []Object{}
 		for _, run := range s.Runs {
-			if !actor.allowsWorkflow(run.Definition.Name) {
+			if !s.allowsRun(actor, run) {
 				continue
 			}
 			item := runView(run)
@@ -564,7 +552,7 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 		now := time.Now().UTC()
 		actor := authenticatedPrincipal(r)
 		if actor.Role == approvalClientRole {
-			if !actor.allowsWorkflow(run.Definition.Name) || t.Type != "HUMAN" {
+			if t.Type != "HUMAN" || !s.allowsRun(actor, run) {
 				return problem(404, "tarefa não encontrada")
 			}
 			if callback != 0 || (status != "COMPLETED" && status != "FAILED") {

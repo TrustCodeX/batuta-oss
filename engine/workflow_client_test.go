@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestWorkflowClientScope(t *testing.T) {
@@ -120,4 +121,115 @@ func TestWorkflowClientRejectsWorkerCredentialPrefix(t *testing.T) {
 	if _, err := newWorkflowClientAccess("btw_this-could-be-a-worker-credential", "change"); err == nil {
 		t.Fatal("client credential accepted a worker token")
 	}
+}
+
+func TestScopedClientsAccessLoopIterations(t *testing.T) {
+	store, err := openStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkScopedClientsAccessLoopIterations(t, store)
+}
+
+func checkScopedClientsAccessLoopIterations(t *testing.T, store *Store) {
+	t.Helper()
+	const approval = "approval-client-test-token"
+	const workflow = "workflow-client-test-token"
+	var err error
+	store.approvalClient, err = newWorkflowClientAccess(approval, "review,caller", testAdmin, testWorker, workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.workflowClient, err = newWorkflowClientAccess(workflow, "review,caller", testAdmin, testWorker, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&api{store, testAdmin, testWorker}).router()
+	const definition = `{"steps":[{"id":"outer","type":"DO_WHILE","loop":{"condition":"false","body":[
+		{"id":"inner","type":"DO_WHILE","loop":{"condition":"false","body":[
+			{"id":"result","type":"EVENT","event":"review.result"},
+			{"id":"gate","type":"HUMAN","after":["result"]}
+		]}}
+	]}}]}`
+	for _, name := range []string{"review", "inline-named"} {
+		call(t, h, "PUT", "/api/workflows/"+name+"/1", testAdmin, definition, 201)
+	}
+	call(t, h, "PUT", "/api/workflows/caller/1", testAdmin,
+		`{"steps":[{"id":"invoke","type":"SUB_WORKFLOW","workflow":"inline-named"}]}`, 201)
+	start := func(name string) string {
+		return string(call(t, h, "POST", "/api/workflow/"+name+"?correlationId=loop-check", workflow, `{}`, 200))
+	}
+	tick := func() {
+		t.Helper()
+		for i := 0; i < 6; i++ {
+			if err := store.update(func(s *State) error {
+				s.tick(time.Now().UTC())
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	run := func(id string) Run {
+		return parse[Run](t, call(t, h, "GET", "/api/runs/"+id, testAdmin, "", 200))
+	}
+	iteration := func(root Run, ref string) Run {
+		t.Helper()
+		task := last(&root, ref)
+		if task == nil || len(task.Children) != 1 {
+			t.Fatalf("run %s did not create one iteration for %s", root.ID, ref)
+		}
+		return run(task.Children[0])
+	}
+	rootID, callerID := start("review"), start("caller")
+	tick()
+	outer := iteration(run(rootID), "outer")
+	child := iteration(outer, "inner")
+	caller := run(callerID)
+	named := run(last(&caller, "invoke").Child)
+	namedOuter := iteration(named, "outer")
+	privateChild := iteration(namedOuter, "inner")
+	call(t, h, "POST", "/api/events", testAdmin,
+		`{"name":"review.result","correlationId":"loop-check","payload":{"ready":true}}`, 201)
+	tick()
+	call(t, h, "GET", "/api/workflow/"+child.ID, workflow, "", 200)
+	call(t, h, "GET", "/api/runs/"+child.ID+"/steps/result", workflow, "", 200)
+	call(t, h, "GET", "/api/runs/"+child.ID+"/graph/mermaid", workflow, "", 200)
+	for _, id := range []string{named.ID, namedOuter.ID, privateChild.ID} {
+		call(t, h, "GET", "/api/workflow/"+id, workflow, "", 404)
+		call(t, h, "GET", "/api/runs/"+id+"/steps/result", workflow, "", 404)
+	}
+	status := parse[struct {
+		Results []struct {
+			ID string `json:"workflowId"`
+		} `json:"results"`
+	}](t, call(t, h, "GET", "/api/workflow/search?query=correlationId%3Dloop-check", workflow, "", 200))
+	expected := map[string]bool{rootID: true, outer.ID: true, child.ID: true, callerID: true}
+	for _, hit := range status.Results {
+		if !expected[hit.ID] {
+			t.Fatalf("search returned execution outside scope: %s", hit.ID)
+		}
+		delete(expected, hit.ID)
+	}
+	if len(expected) != 0 {
+		t.Fatalf("search omitted authorized executions: %v", expected)
+	}
+	approve := func(id string, status int) {
+		t.Helper()
+		execution := run(id)
+		gate := last(&execution, "gate")
+		if gate == nil || gate.Status != "WAITING" {
+			t.Fatalf("run %s has no waiting gate", id)
+		}
+		call(t, h, "POST", "/api/tasks", approval, fmt.Sprintf(
+			`{"workflowInstanceId":%q,"taskId":%q,"status":"COMPLETED","outputData":{"decision":"approved"}}`,
+			id, gate.ID), status)
+	}
+	approve(privateChild.ID, 404)
+	approve(child.ID, 200)
+	tick()
+	if got := run(rootID).Status; got != "COMPLETED" {
+		t.Fatalf("approved loop did not complete: %s", got)
+	}
+	call(t, h, "GET", "/api/workflow/"+child.ID, workflow, "", 200)
 }

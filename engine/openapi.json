@@ -11139,12 +11139,12 @@
       "workflowClient": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Token BATUTA_WORKFLOW_CLIENT_TOKEN, restrito aos nomes de BATUTA_WORKFLOW_CLIENT_WORKFLOWS. Na rota de ações aceita apenas retry."
+        "description": "Token BATUTA_WORKFLOW_CLIENT_TOKEN, restrito aos nomes de BATUTA_WORKFLOW_CLIENT_WORKFLOWS. Consultas e busca incluem execuções inline de workflows autorizados. Subworkflows nomeados exigem autorização própria. Na rota de ações aceita apenas retry."
       },
       "approvalClient": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Credencial separada BATUTA_APPROVAL_CLIENT_TOKEN para decidir apenas tarefas HUMAN dos workflows listados em BATUTA_APPROVAL_CLIENT_WORKFLOWS."
+        "description": "Credencial separada BATUTA_APPROVAL_CLIENT_TOKEN para decidir apenas tarefas HUMAN dos workflows listados em BATUTA_APPROVAL_CLIENT_WORKFLOWS, incluindo suas execuções inline. Subworkflows nomeados exigem autorização própria."
       },
       "decisionClient": {
         "type": "http",
