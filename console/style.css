@@ -62,6 +62,19 @@ main { min-width: 0; }
 .primary:hover { background: var(--accent-dark); }
 .danger { color: #a12d32; }
 .row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.workflow-header { display: grid; gap: 10px; margin-bottom: 20px; overflow-wrap: anywhere; }
+.workflow-meta { color: var(--dim); }
+.workflow-actions { margin-top: 4px; }
+.workflow-more { position: relative; }
+.workflow-more summary { cursor: pointer; gap: 9px; list-style: none; }
+.workflow-more summary::-webkit-details-marker { display: none; }
+.workflow-more summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.workflow-more[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.workflow-more-actions { position: absolute; z-index: 5; inset-block-start: calc(100% + 6px); inset-inline-end: 0;
+  display: grid; gap: 2px; min-width: 210px; padding: 5px; border: 1px solid var(--line);
+  border-radius: 9px; background: white; box-shadow: 0 8px 24px #172d2526; }
+.workflow-more-actions .button { justify-content: flex-start; width: 100%; border-color: transparent; text-align: start; }
+.workflow-danger-actions { margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--line); }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin-bottom: 19px; }
 .stat, .panel { border: 1px solid var(--line); background: #fff; border-radius: 12px; min-width: 0; }
 .stat { padding: 16px 18px; }
@@ -275,6 +288,8 @@ dialog .panel-head { position: sticky; top: 0; z-index: 1; background: #f7faf8; 
   .settings-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); }
 }
 @container content (max-width: 520px) {
+  .workflow-actions { align-items: flex-start; }
+  .workflow-more-actions { position: static; margin-top: 6px; min-width: min(210px, 100%); }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .stat { padding: 10px; }
   .stat strong { font-size: 1.3rem; }

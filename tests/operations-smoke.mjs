@@ -34,10 +34,12 @@ try {
   await page.getByText("Definição válida.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Publicar versão" }).click();
   await page.getByRole("heading", { name, exact: true }).waitFor();
+  await page.getByText("Mais ações", { exact: true }).click();
   await page.getByRole("link", { name: "Editar no construtor" }).click();
   await page.getByLabel("Descrição", { exact: true }).fill("Revisão operacional");
   assert.equal(await page.getByLabel("Versão", { exact: true }).inputValue(), "2");
   await page.getByRole("button", { name: "Publicar versão" }).click();
+  await page.getByText("Mais ações", { exact: true }).click();
   await page.getByRole("button", { name: "Comparar versões" }).click();
   await page.getByRole("button", { name: "Comparar", exact: true }).click();
   const comparison = page.getByRole("dialog", { name: "Diferenças entre versões" });
@@ -45,6 +47,7 @@ try {
   await comparison.getByText("description", { exact: true }).click();
   await comparison.getByText("Revisão operacional", { exact: false }).waitFor();
   await comparison.getByRole("button", { name: "Fechar", exact: true }).click();
+  await page.getByText("Mais ações", { exact: true }).click();
   await page.getByRole("button", { name: "Simular", exact: true }).click();
   await page.getByLabel("Resultados simulados por ID de etapa").fill('{"reservar":[{"output":{"ok":true}}]}');
   await page.getByRole("button", { name: "Executar simulação" }).click();
