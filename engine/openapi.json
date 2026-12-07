@@ -11153,6 +11153,24 @@
       }
     },
     "schemas": {
+      "TaskDecision": {
+        "type": "object",
+        "required": ["kind", "outcome", "actor"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["human", "agent"]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["approved", "rejected", "other"]
+          },
+          "actor": {
+            "type": "string",
+            "description": "Identidade da sessão, papel da credencial humana ou nome da credencial dedicada do agente."
+          }
+        }
+      },
       "Workflow": {
         "type": "object",
         "properties": {
@@ -11223,6 +11241,7 @@
           "type": {
             "type": "string",
             "enum": [
+              "AGENT",
               "DO_WHILE",
               "DYNAMIC",
               "EVENT",
@@ -11615,6 +11634,9 @@
       "TaskAttempt": {
         "type": "object",
         "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/TaskDecision"
+          },
           "id": {
             "type": "string"
           },
@@ -12776,6 +12798,9 @@
       "ConductorTask": {
         "type": "object",
         "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/TaskDecision"
+          },
           "taskId": {
             "type": "string"
           },

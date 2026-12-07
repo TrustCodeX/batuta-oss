@@ -102,7 +102,7 @@ func (a *api) workerFailures(w http.ResponseWriter, r *http.Request) error {
 			}
 			for _, step := range run.Definition.Steps {
 				task := last(run, step.ID)
-				if task == nil || task.Type != "WORKER" || (task.Status != "FAILED" && task.Status != "TIMED_OUT") ||
+				if task == nil || !externalWorkerTask(task.Type) || (task.Status != "FAILED" && task.Status != "TIMED_OUT") ||
 					(queue != "" && task.Queue != queue) || (query.Has("domain") && task.Domain != domain) ||
 					(status != "" && task.Status != status) {
 					continue

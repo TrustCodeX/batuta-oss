@@ -54,7 +54,7 @@ func (s *Store) notifyQueues(previous, next State) {
 		}
 	}
 	add := func(task *Task) {
-		if task.Type != "WORKER" {
+		if !externalWorkerTask(task.Type) {
 			return
 		}
 		key := queueKey(task.Queue, task.Domain)

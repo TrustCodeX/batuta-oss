@@ -9,6 +9,14 @@ import (
 
 const maxBatch = 100
 
+func externalWorkerTask(kind string) bool {
+	return kind == "WORKER" || kind == "AGENT"
+}
+
+func (t *Task) workerCanClaim(allowAgent bool) bool {
+	return t.Type == "WORKER" || t.Type == "AGENT" && allowAgent
+}
+
 func queueKey(queue, domain string) string {
 	if domain == "" {
 		return queue
@@ -22,7 +30,7 @@ type candidate struct {
 	step Step
 }
 
-func (s *State) pollBatch(queue, domain, worker string, count int, legacy bool, now time.Time) ([]*Claim, time.Time) {
+func (s *State) pollBatch(queue, domain, worker string, count int, legacy, allowAgent bool, now time.Time) ([]*Claim, time.Time) {
 	s.tick(now)
 	key := queueKey(queue, domain)
 	workerKey := key + "/" + worker
@@ -42,13 +50,13 @@ func (s *State) pollBatch(queue, domain, worker string, count int, legacy bool, 
 		}
 		for _, step := range run.Definition.Steps {
 			t := last(run, step.ID)
-			if t == nil || t.Type != "WORKER" || t.Queue != queue {
+			if t == nil || !externalWorkerTask(t.Type) || t.Queue != queue {
 				continue
 			}
 			if leaseActive(t, run, step, now) {
 				running++
 			}
-			if run.Status == "RUNNING" && t.Domain == domain && t.Status == "QUEUED" {
+			if t.workerCanClaim(allowAgent) && run.Status == "RUNNING" && t.Domain == domain && t.Status == "QUEUED" {
 				if !now.Before(t.Ready) {
 					candidates = append(candidates, candidate{run, t, step})
 				} else if readyAt.IsZero() || t.Ready.Before(readyAt) {
@@ -108,7 +116,7 @@ func (s *State) pollBatch(queue, domain, worker string, count int, legacy bool, 
 
 // Empty, already registered polls can wait on a read. The write transaction
 // still repeats authorization and decides the claim under the revision lock.
-func (s *State) pollMayWrite(queue, domain, worker string, now time.Time) bool {
+func (s *State) pollMayWrite(queue, domain, worker string, allowAgent bool, now time.Time) bool {
 	key := queueKey(queue, domain)
 	seen, ok := s.Workers[key+"/"+worker]
 	if !ok || now.Sub(seen.Seen) >= 10*time.Second || s.schedulerDue(now) {
@@ -126,7 +134,7 @@ func (s *State) pollMayWrite(queue, domain, worker string, now time.Time) bool {
 				continue
 			}
 			task := attempts[len(attempts)-1]
-			if task.Type == "WORKER" && task.Queue == queue && task.Domain == domain &&
+			if task.workerCanClaim(allowAgent) && task.Queue == queue && task.Domain == domain &&
 				task.Status == "QUEUED" && !task.Ready.After(now) {
 				return true
 			}
@@ -160,10 +168,11 @@ func (a *api) waitForClaims(ctx context.Context, queue, domain, worker string, c
 		var readyAt time.Time
 		var grantErr error
 		caller := actingWorker(ctx)
+		allowAgent := caller.ID != "" && !legacy
 		write, err := a.store.readActive(func(s *State) any {
 			now := time.Now().UTC()
 			grantErr = s.permitWorkerQueue(caller, queue, domain, now)
-			return grantErr == nil && s.pollMayWrite(queue, domain, worker, now)
+			return grantErr == nil && s.pollMayWrite(queue, domain, worker, allowAgent, now)
 		})
 		if err != nil {
 			return nil, err
@@ -177,7 +186,7 @@ func (a *api) waitForClaims(ctx context.Context, queue, domain, worker string, c
 				if err := s.permitWorkerQueue(caller, queue, domain, now); err != nil {
 					return err
 				}
-				claims, readyAt = s.pollBatch(queue, domain, worker, count, legacy, now)
+				claims, readyAt = s.pollBatch(queue, domain, worker, count, legacy, allowAgent, now)
 				for _, claim := range claims {
 					claim.Task.CredentialID = caller.ID
 				}
@@ -228,7 +237,7 @@ func queueDetails(s *State) map[string]map[string]int {
 		}
 		for _, step := range run.Definition.Steps {
 			t := last(run, step.ID)
-			if t == nil || t.Type != "WORKER" {
+			if t == nil || !externalWorkerTask(t.Type) {
 				continue
 			}
 			counts := lookup(queueKey(t.Queue, t.Domain))

@@ -200,7 +200,7 @@ func (a *api) resetCallbacks(w http.ResponseWriter, r *http.Request) error {
 		now := time.Now().UTC()
 		changed := false
 		for _, attempts := range run.Tasks {
-			if t := attempts[len(attempts)-1]; t.Type == "WORKER" && t.Status == "QUEUED" && t.Started != nil && t.Ready.After(now) {
+			if t := attempts[len(attempts)-1]; externalWorkerTask(t.Type) && t.Status == "QUEUED" && t.Started != nil && t.Ready.After(now) {
 				t.Ready = now
 				changed = true
 			}

@@ -60,7 +60,7 @@ func TestQueueWatchesNotifyOnlyEligibleQueuesAndReleasedSlots(t *testing.T) {
 	s := emptyState()
 	run := s.start(Definition{Name: "delayed", Version: 1, Steps: []Step{{ID: "wait", Type: "WORKER", Queue: "stock", StartDelay: 5}}}, nil, "", "", "", now)
 	s.advance(run, now)
-	work, wake := s.pollBatch("stock", "", "worker", 1, false, now)
+	work, wake := s.pollBatch("stock", "", "worker", 1, false, false, now)
 	if len(work) != 0 || !wake.Equal(now.Add(5*time.Second)) {
 		t.Fatalf("delayed work reported wrong readiness %v", wake)
 	}

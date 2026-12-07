@@ -90,7 +90,7 @@ func (a *api) queueTasks(w http.ResponseWriter, r *http.Request) error {
 			}
 			for _, step := range run.Definition.Steps {
 				task := last(run, step.ID)
-				if task == nil || task.Type != "WORKER" || task.Queue != queue || task.Domain != domain ||
+				if task == nil || !externalWorkerTask(task.Type) || task.Queue != queue || task.Domain != domain ||
 					(task.Status != "QUEUED" && task.Status != "RUNNING") || (state != "" && task.Status != state) {
 					continue
 				}

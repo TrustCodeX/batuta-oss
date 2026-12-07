@@ -56,7 +56,7 @@ func (r *Run) add(step Step, now, ready time.Time) *Task {
 		t.Queue, _ = t.Input["taskName"].(string)
 		t.Type = "WORKER"
 	}
-	if t.Type == "WORKER" {
+	if externalWorkerTask(t.Type) {
 		t.Domain = step.Domain
 		if domain, ok := r.Domains[t.Queue]; ok {
 			t.Domain = domain
@@ -214,11 +214,11 @@ func (s *State) advanceTask(r *Run, t *Task, step Step, now time.Time) {
 		s.fail(r, t, step, "TIMED_OUT", "prazo total da tarefa excedido", now)
 		return
 	}
-	if t.Status == "QUEUED" && t.Type == "WORKER" && t.Started == nil && step.PollTimeout > 0 && !now.Before(t.Ready.Add(time.Duration(step.PollTimeout)*time.Second)) {
+	if t.Status == "QUEUED" && externalWorkerTask(t.Type) && t.Started == nil && step.PollTimeout > 0 && !now.Before(t.Ready.Add(time.Duration(step.PollTimeout)*time.Second)) {
 		s.fail(r, t, step, "TIMED_OUT", "prazo de polling excedido", now)
 		return
 	}
-	if t.Status == "QUEUED" && !now.Before(t.Ready) && t.Type != "WORKER" && !internalWorkerTask(t.Type) {
+	if t.Status == "QUEUED" && !now.Before(t.Ready) && !externalWorkerTask(t.Type) && !internalWorkerTask(t.Type) {
 		t.Status, t.Started = "WAITING", &now
 		if step.Timeout > 0 {
 			deadline := now.Add(time.Duration(step.Timeout) * time.Second)
@@ -408,7 +408,7 @@ type Claim struct {
 }
 
 func (s *State) poll(queue, worker string, now time.Time) *Claim {
-	claims, _ := s.pollBatch(queue, "", worker, 1, false, now)
+	claims, _ := s.pollBatch(queue, "", worker, 1, false, false, now)
 	if len(claims) == 0 {
 		return nil
 	}

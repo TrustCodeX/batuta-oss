@@ -428,7 +428,7 @@ const flowNodeKinds = {
   WAIT: "wait", WAIT_SIGNAL: "wait", EVENT: "wait", YIELD: "wait",
   FORK_JOIN_DYNAMIC: "parallel", JOIN: "join", EXCLUSIVE_JOIN: "join",
   DO_WHILE: "loop", SUB_WORKFLOW: "workflow", START_WORKFLOW: "workflow",
-  WORKER: "worker", DYNAMIC: "worker", TERMINATE: "terminal",
+  WORKER: "worker", AGENT: "worker", DYNAMIC: "worker", TERMINATE: "terminal",
 };
 
 const flowPortLabel = (selector, port) =>
@@ -437,6 +437,7 @@ const flowPortLabel = (selector, port) =>
 function flowNodeDetail(step, task) {
   switch (step.type) {
     case "HUMAN": return "Aprovação manual";
+    case "AGENT": return step.queue ? "Agente de IA · " + step.queue : "Agente de IA";
     case "WORKER": return step.queue || "";
     case "WAIT_SIGNAL": return step.signal ? "Sinal " + step.signal : "";
     case "EVENT":
@@ -890,9 +891,13 @@ function taskDetail(t, run) {
   const payloadLinks = [...findPayloads(t.input), ...findPayloads(t.output)].filter((id, index, all) => all.indexOf(id) === index);
   const actions = isAdmin() ? resolve + (terminal && run.definition.restartable !== false ? button("Reexecutar daqui", "rerun-task") : "") +
     (!terminal && !settled ? button("Ignorar etapa", "skip-task", "danger") : "") : "";
+  const decisionKind = { human: "Humano", agent: "Agente de IA" };
+  const decisionOutcome = { approved: "Aprovado", rejected: "Negado", other: "Outro" };
+  const decision = t.decision ? '<p><strong>Decisão</strong> ' +
+    [decisionKind[t.decision.kind], decisionOutcome[t.decision.outcome], t.decision.actor].filter(Boolean).map(escape).join(" · ") + '</p>' : "";
   return '<div class="row"><small>Tentativa ' + t.attempt + '</small>' + badge(t.status) + '</div><p class="dim">' +
     [t.type, t.queue, t.worker, date(t.startedAt || t.readyAt)].filter(Boolean).map(escape).join(" · ") + '</p>' +
-    (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
+    decision + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
     '<div><h3>Entrada</h3>' + pre(t.input) + '</div><div><h3>Saída</h3>' +
     (t.output == null ? '<p class="dim">' + (settled ? 'Sem saída registrada.' : 'Ainda sem saída.') + '</p>' : pre(t.output)) + '</div>' +
     (t.child ? '<a class="text-link" href="' + runLink(t.child) + '">Abrir subworkflow</a>' : "") +

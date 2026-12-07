@@ -1,15 +1,19 @@
-# Proposta de nó de agente
+# Nó AGENT
 
-O nó `AGENT` representa trabalho delegado a um executor de agentes. Um caso inicial é ler o resultado do QA, identificar os pontos pendentes e devolver uma proposta estruturada para o próximo nó.
+Use `AGENT` quando um executor de IA deve analisar uma entrada e entregar uma decisão estruturada. Use `HUMAN` para uma decisão que exige uma pessoa. O Batuta despacha pela fila e registra o resultado. O executor externo escolhe o modelo, as ferramentas e as políticas de acesso e custo.
 
-## Contrato
+```json
+{
+  "id": "avaliacao",
+  "type": "AGENT",
+  "queue": "avaliar-com-ia",
+  "timeoutSeconds": 120,
+  "input": {"pedido": "${workflow.input.pedido}"}
+}
+```
 
-- A definição escolhe um perfil de agente cadastrado na instalação e passa somente os dados exigidos pela tarefa. O perfil define a fila, o executor, as ferramentas permitidas e o teto de tempo e custo.
-- O motor despacha a tarefa pela fila existente. O executor usa uma credencial de worker dedicada à fila, recebe um lease e envia heartbeat enquanto trabalha. O Batuta persiste o estado e recebe a saída ou o motivo da falha.
-- A saída é JSON e passa por `outputSchema` antes de habilitar etapas seguintes. O executor devolve um artefato ou resultado de negócio, com referências verificáveis quando disponíveis.
-- A tentativa tem timeout, cancelamento e retentativas. O executor recebe uma chave estável para deduplicar efeitos de negócio e respeita o lease ao atualizar a tarefa. O histórico registra perfil, tentativa, duração e referências de execução.
-- O agente recebe dados selecionados, credenciais próprias e acesso restrito às ferramentas do perfil. Uma confirmação humana obrigatória permanece em uma etapa `HUMAN` separada. A resposta do agente não concede aprovação nem aumenta suas permissões.
+Em **Configuração → Credenciais de workers**, emita uma credencial dedicada com acesso à fila e ao domínio do nó. Configure o executor para reivindicar a tarefa pela API nativa de workers, REST ou gRPC. O lease, o heartbeat, os limites de fila e as retentativas funcionam como nas tarefas de worker. O token compartilhado e o polling compatível com Conductor não reivindicam tarefas `AGENT`.
 
-## Primeiro corte
+Ao concluir, envie um objeto de saída como `{"decision":"rejected","reason":"Dados insuficientes"}`. Os valores de `decision` são `approved`, `rejected` e `other`. Os três representam uma entrega concluída, e a próxima etapa pode escolher o ramo com `${tasks.avaliacao.decision.outcome}`. Para uma falha técnica do executor, use a operação de falha da tentativa. Se precisar de um contrato para os detalhes, adicione `outputSchema` à etapa.
 
-Use um worker externo com a API atual para testar o contrato em uma fila de agente. Comece com uma tarefa de análise e JSON validado, por exemplo `{"status":"needs_changes","findings":[{"ref":"qa-14","summary":"Falta cobrir o caso sem dados"}]}`. A próxima etapa pode usar `JSON_LOGIC` para escolher a continuação. A implementação nativa pode então reutilizar a mesma fila, os leases, os timeouts e a interface de tentativas do console.
+O motor registra `decision.kind` como `agent` e `decision.actor` com o nome da credencial usada. Para novas decisões em `HUMAN`, registra `human` e a identidade da sessão ou o papel do token. O campo `decision` aparece nos detalhes da tentativa e na API. Uma etapa humana obrigatória continua sendo cumprida pelo fluxo de `HUMAN`.

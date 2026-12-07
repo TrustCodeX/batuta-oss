@@ -19,6 +19,7 @@ const userAgent = "Batuta-Go-SDK/1.0"
 type Object = map[string]any
 
 type Task struct {
+	Type            string     `json:"type"`
 	ID              string     `json:"id"`
 	Ref             string     `json:"ref"`
 	Queue           string     `json:"queue"`

@@ -51,10 +51,14 @@ func (a *api) externalStep(w http.ResponseWriter, r *http.Request) error {
 	}
 	result := Object{"attempts": summaries, "canSkip": false}
 	if selected != nil {
-		result["task"] = Object{
+		taskView := Object{
 			"id": selected.ID, "status": selected.Status, "attempt": selected.Attempt,
 			"input": selected.Input, "output": selected.Output,
 		}
+		if selected.Decision != nil {
+			taskView["decision"] = selected.Decision
+		}
+		result["task"] = taskView
 		result["canSkip"] = last(run, ref) == selected && a.canExternallySkip(actor, run, ref, selected)
 	}
 	w.Header().Set("Cache-Control", "private, no-store")

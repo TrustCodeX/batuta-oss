@@ -45,7 +45,7 @@ func (s *State) nextActiveRun(run *Run, now time.Time) bool {
 			if step.Type == "DYNAMIC" && !validName.MatchString(task.Queue) {
 				return true
 			}
-			if task.Type == "WORKER" {
+			if externalWorkerTask(task.Type) {
 				if task.Started == nil && step.PollTimeout > 0 && !now.Before(task.Ready.Add(time.Duration(step.PollTimeout)*time.Second)) {
 					return true
 				}

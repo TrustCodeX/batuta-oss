@@ -416,6 +416,9 @@ func taskView(t *Task, workflowID string, lease bool) Object {
 	if lease {
 		out["batutaLease"] = t.Lease
 	}
+	if t.Decision != nil {
+		out["decision"] = t.Decision
+	}
 	if t.Child != "" {
 		out["subWorkflowId"] = t.Child
 	}
@@ -636,11 +639,14 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 			return problem(400, "status Conductor não suportado")
 		}
 		if t.Type == "HUMAN" {
-			action := "task.approve"
+			action, outcome := "task.approve", "approved"
 			if status != "COMPLETED" {
-				action = "task.reject"
+				action, outcome = "task.reject", "rejected"
 			}
-			s.audit(authenticatedPrincipal(r), action, "task", t.ID, run.ID)
+			if status != "COMPLETED" || t.Status == "COMPLETED" {
+				t.Decision = &Decision{Kind: "human", Outcome: outcome, Actor: actor.actorLabel()}
+			}
+			s.audit(actor, action, "task", t.ID, run.ID)
 		}
 		s.advance(run, now)
 		return nil
