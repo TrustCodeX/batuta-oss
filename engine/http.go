@@ -683,9 +683,9 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 		if (task.Type != "HUMAN" && task.Type != "YIELD") || task.Status != "WAITING" || run.Status != "RUNNING" || (task.Deadline != nil && !now.Before(*task.Deadline)) {
 			return problem(409, "tarefa não está aguardando decisão")
 		}
-		verb := "task.approve"
+		verb, outcome := "task.approve", "approved"
 		if data.Reject {
-			verb = "task.reject"
+			verb, outcome = "task.reject", "rejected"
 			s.fail(run, task, step, "FAILED", "tarefa rejeitada", now)
 		} else {
 			if err := schemaViolation(step.OutputSchema, data.Output); err != nil {
@@ -694,8 +694,12 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 			task.finish("COMPLETED", data.Output, "", now)
 			run.note(now, task.Ref+" · aprovada")
 		}
+		actor := authenticatedPrincipal(r)
+		if task.Type == "HUMAN" {
+			task.Decision = &Decision{Kind: "human", Outcome: outcome, Actor: actor.actorLabel()}
+		}
 		s.advance(run, now)
-		s.audit(authenticatedPrincipal(r), verb, "task", task.ID, run.ID)
+		s.audit(actor, verb, "task", task.ID, run.ID)
 		return nil
 	})
 	if err != nil {
@@ -791,10 +795,25 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 			t.Logs = append(t.Logs, Log{At: now, Message: data.Message})
 			run.touch(now)
 		case "complete":
+			var decision string
+			if t.Type == "AGENT" {
+				decision, _ = data.Output["decision"].(string)
+				switch decision {
+				case "approved", "rejected", "other":
+				default:
+					return problem(400, "o resultado do agente deve informar decision: approved, rejected ou other")
+				}
+			}
 			if err := schemaViolation(step.OutputSchema, data.Output); err != nil {
 				s.fail(run, t, step, "FAILED", err.Error(), now)
 			} else {
 				t.finish("COMPLETED", data.Output, "", now)
+				if t.Type == "AGENT" {
+					actor := principalIn(ctx)
+					credential := s.WorkerCredentials[actor.Worker.ID]
+					t.Decision = &Decision{Kind: "agent", Outcome: decision, Actor: credential.Name}
+					s.audit(actor, "task.agent-decision", "task", t.ID, run.ID)
+				}
 				run.note(now, t.Ref+" · concluída")
 			}
 		case "fail":

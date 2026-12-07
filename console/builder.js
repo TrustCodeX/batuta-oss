@@ -2,13 +2,14 @@ import { switchCaseIndex } from "./flow.js";
 import { bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
 
 const types = [
-  "SET", "WORKER", "DYNAMIC", "SWITCH", "DO_WHILE", "FORK_JOIN_DYNAMIC", "JOIN", "EXCLUSIVE_JOIN",
+  "SET", "WORKER", "AGENT", "DYNAMIC", "SWITCH", "DO_WHILE", "FORK_JOIN_DYNAMIC", "JOIN", "EXCLUSIVE_JOIN",
   "WAIT", "SUB_WORKFLOW", "START_WORKFLOW", "SET_VARIABLE", "INLINE", "JSON_JQ_TRANSFORM", "JSON_LOGIC",
   "HUMAN", "YIELD", "WAIT_SIGNAL", "EVENT", "PUBLISH_EVENT", "HTTP", "NATS_PUBLISH", "KAFKA_PUBLISH", "NOOP", "TERMINATE",
 ];
 
 const defaults = {
   WORKER: { queue: "processar" },
+  AGENT: { queue: "avaliar-com-ia", timeoutSeconds: 120 },
   DYNAMIC: { input: { taskName: "${workflow.input.fila}" } },
   SWITCH: { input: { choice: "${workflow.input.choice}" }, selector: { evaluator: "value-param", expression: "choice", cases: [] } },
   DO_WHILE: { input: { items: "${workflow.input.items}" }, loop: { body: [{ id: "processar", type: "NOOP" }], maxIterations: 100 } },
@@ -60,6 +61,7 @@ function editableInputSchema(spec) {
 
 const typeFields = {
   WORKER: [["queue", "Fila", "required"], ["domain", "Domínio"]],
+  AGENT: [["queue", "Fila do agente", "required"], ["domain", "Domínio"]],
   WAIT: [["seconds", "Duração em segundos", 'type="number" min="0" max="31536000"']],
   SUB_WORKFLOW: [["workflow", "Workflow chamado"], ["version", "Versão (0 usa a última)", 'type="number" min="0"']],
   START_WORKFLOW: [["workflow", "Workflow iniciado"], ["version", "Versão (0 usa a última)", 'type="number" min="0"']],

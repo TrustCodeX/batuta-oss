@@ -137,7 +137,7 @@ func (a *api) payloadLease(r *http.Request, id string) error {
 	result, err := a.store.read(func(s *State) any {
 		run, t, step := s.findTask(taskID)
 		now := time.Now().UTC()
-		return t != nil && t.Type == "WORKER" && s.permitWorkerAttempt(actingWorker(r.Context()), t, now) == nil &&
+		return t != nil && externalWorkerTask(t.Type) && s.permitWorkerAttempt(actingWorker(r.Context()), t, now) == nil &&
 			leaseActive(t, run, step, now) && secretEqual(lease, t.Lease) && (id == "" || hasPayloadRef(t.Input, id))
 	})
 	if err != nil {

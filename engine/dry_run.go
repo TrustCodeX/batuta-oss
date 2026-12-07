@@ -106,7 +106,7 @@ func (a *api) dryRun(w http.ResponseWriter, r *http.Request) error {
 					}
 				}
 				switch task.Type {
-				case "WORKER", "HTTP", "NATS_PUBLISH", "KAFKA_PUBLISH", "HUMAN", "EVENT", "YIELD", "WAIT_SIGNAL":
+				case "WORKER", "AGENT", "HTTP", "NATS_PUBLISH", "KAFKA_PUBLISH", "HUMAN", "EVENT", "YIELD", "WAIT_SIGNAL":
 					results := request.Mocks[task.Ref]
 					if len(results) == 0 {
 						waiting = append(waiting, Object{"taskReferenceName": task.Ref, "type": task.Type, "status": task.Status})

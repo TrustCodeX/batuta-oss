@@ -173,7 +173,7 @@ func (c engineCollector) Collect(ch chan<- prometheus.Metric) {
 				}
 				if !final(run.Status) && len(records) > 0 {
 					task := records[len(records)-1]
-					if run.Status == "RUNNING" && task.Type == "WORKER" && task.Status == "QUEUED" && !task.Ready.After(now) {
+					if run.Status == "RUNNING" && externalWorkerTask(task.Type) && task.Status == "QUEUED" && !task.Ready.After(now) {
 						key := queueKey(task.Queue, task.Domain)
 						oldest[key] = max(oldest[key], now.Sub(task.Ready).Seconds())
 					}

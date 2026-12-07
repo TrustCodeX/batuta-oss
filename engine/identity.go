@@ -526,6 +526,9 @@ func authenticatedPrincipal(r *http.Request) principal {
 }
 
 func (p principal) actorLabel() string {
+	if p.Role == "worker" {
+		return "worker-credential:" + p.Worker.ID
+	}
 	if p.Role == workflowClientRole || p.Role == approvalClientRole || p.Role == decisionClientRole {
 		return p.Role
 	}

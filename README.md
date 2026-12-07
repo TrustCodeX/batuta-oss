@@ -42,6 +42,7 @@ Os workflows nativos têm versões imutáveis. O console valida rascunhos sem pu
 | `WORKER`, `DYNAMIC` | Fila fixa ou resolvida em execução, domínios, prioridade, leases, timeouts e retentativas. |
 | `SWITCH`, `DO_WHILE`, `FORK_JOIN_DYNAMIC` | Seleção de ramo, iteração durável com condição ou lista e fan-out. O console liga cada iteração e branch à sua execução. |
 | `JOIN`, `EXCLUSIVE_JOIN` | Reúne as dependências ou libera a próxima etapa após a primeira dependência concluída. |
+| [`AGENT`](docs/no-agente.md) | Delega uma decisão ou análise a um executor de IA com credencial dedicada. |
 | `WAIT`, `HUMAN`, `YIELD`, `WAIT_SIGNAL`, `EVENT` | Espera por duração, data, decisão, sinal da execução ou evento correlacionado. |
 | `SUB_WORKFLOW`, `START_WORKFLOW`, `TERMINATE` | Chama workflows de forma síncrona ou assíncrona e finaliza antecipadamente. |
 | `SET`, `SET_VARIABLE`, `NOOP` | Produz saída ou grava variáveis da execução. |
