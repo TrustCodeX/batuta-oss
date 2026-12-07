@@ -180,21 +180,11 @@ func respondMermaid(w http.ResponseWriter, r *http.Request, graph workflowDiagra
 }
 
 func (a *api) diagramRun(ctx context.Context, id string, actor principal) (*Run, error) {
-	var run *Run
-	var err error
-	if a.store.pg != nil {
-		run, err = a.store.postgresRun(ctx, id)
-	} else {
-		a.store.mu.Lock()
-		if value := a.store.state.Runs[id]; value != nil {
-			run = runForConsole(value)
-		}
-		a.store.mu.Unlock()
-	}
+	run, err := a.store.readScopedRun(ctx, id, actor)
 	if err != nil {
 		return nil, err
 	}
-	if run == nil || !actor.allowsWorkflow(run.Definition.Name) {
+	if run == nil {
 		return nil, problem(404, "execução não encontrada")
 	}
 	return run, nil

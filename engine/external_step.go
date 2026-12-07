@@ -7,8 +7,9 @@ import (
 )
 
 func (a *api) canExternallySkip(actor principal, run *Run, ref string, task *Task) bool {
-	if (actor.Role != "admin" && (actor.Role != workflowClientRole || !a.store.workflowClientStepSkip)) ||
-		final(run.Status) || task == nil || task.Status != "WAITING" {
+	workflowClient := actor.Role == workflowClientRole && a.store.workflowClientStepSkip &&
+		actor.allowsWorkflow(run.Definition.Name)
+	if (actor.Role != "admin" && !workflowClient) || final(run.Status) || task == nil || task.Status != "WAITING" {
 		return false
 	}
 	for _, step := range run.Definition.Steps {

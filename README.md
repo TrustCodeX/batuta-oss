@@ -181,7 +181,9 @@ curl --request POST 'http://127.0.0.1:14914/api/hooks/pagamentos' \
   --data '{"status":"confirmado"}'
 ```
 
-Uma etapa `EVENT` considera eventos publicados a partir do momento em que começa a aguardar. O Batuta usa o nome do evento e o ID de correlação para encontrar a execução.
+Uma etapa `EVENT` considera eventos publicados a partir do momento em que começa a aguardar. O Batuta usa o nome do evento e o ID de correlação para encontrar a execução. Um evento publicado antes de a próxima iteração criar sua etapa `EVENT` permanece no histórico, mas essa etapa não o consome.
+
+Use uma chave `Idempotency-Key` nova para cada evento lógico, inclusive a cada iteração. No mesmo webhook, repetir a chave com o mesmo corpo e a mesma correlação devolve o evento original sem publicá-lo de novo. Repetir a chave com outro corpo ou outra correlação retorna HTTP 409.
 
 ## API nativa e SDK
 
@@ -234,6 +236,8 @@ As listas de tentativas, logs, eventos, ações e linha do tempo aceitam `offset
 Para um orquestrador externo, configure `BATUTA_WORKFLOW_CLIENT_TOKEN` com um segredo próprio e `BATUTA_WORKFLOW_CLIENT_WORKFLOWS` com os nomes autorizados separados por vírgulas. O token permite iniciar workflows publicados, consultar definições e execuções, pesquisar o histórico, cancelar e retentar execuções apenas desses workflows pela API compatível. A publicação de versões, as agendas e o consumo das filas usam credenciais próprias.
 
 Para enviar decisões humanas pela API compatível, configure uma credencial separada em `BATUTA_APPROVAL_CLIENT_TOKEN` e liste os workflows em `BATUTA_APPROVAL_CLIENT_WORKFLOWS`. Ela só acessa `POST /api/tasks` para tarefas HUMAN em espera de uma execução autorizada. Envie `COMPLETED` com `outputData.decision=approved` ou `FAILED` com `outputData.decision=rejected`. A rejeição é terminal para a tentativa e uma decisão repetida retorna 409. Preserve a autenticação e a trilha do operador na aplicação que decide.
+
+As iterações de `DO_WHILE` e os ramos inline de `FORK_JOIN_DYNAMIC` herdam o escopo do workflow que contém essas etapas, inclusive em laços aninhados. O cliente de workflow pode localizar essas execuções na busca compatível e consultar seus detalhes e etapas. O cliente de aprovação pode decidir as tarefas `HUMAN` em espera nas iterações pelo mesmo `POST /api/tasks`. Subworkflows nomeados continuam exigindo uma autorização pelo próprio nome.
 
 Em **Configuração → Credenciais de workers**, um administrador pode emitir e revogar tokens. Distribua cada token pelo cofre ao serviço correspondente. O token só é retornado na criação. Uma permissão sem domínio vale para a fila no domínio padrão. O mesmo token que reivindicou a tentativa autentica o heartbeat, os logs, os payloads e o resultado. Os clientes REST nativos, clientes compatíveis com Conductor e gRPC podem usar as credenciais dedicadas. O exemplo Python usa o valor em `BATUTA_WORKER_TOKEN`.
 

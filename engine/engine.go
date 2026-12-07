@@ -7,6 +7,7 @@ import (
 )
 
 const workerLease = 45 * time.Second
+const maxRunDepth = 15
 
 func (s *State) start(d Definition, input Object, correlation, parent, previous string, now time.Time) *Run {
 	if input == nil {
@@ -111,7 +112,7 @@ func (s *State) fail(r *Run, t *Task, step Step, status, reason string, now time
 
 func (s *State) allowedChild(r *Run, d Definition) bool {
 	for depth := 0; r != nil; depth++ {
-		if depth >= 15 || (r.Definition.Name == d.Name && r.Definition.Version == d.Version) {
+		if depth >= maxRunDepth || (r.Definition.Name == d.Name && r.Definition.Version == d.Version) {
 			return false
 		}
 		r = s.Runs[r.Parent]
