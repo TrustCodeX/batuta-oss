@@ -11159,15 +11159,19 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["human", "agent"]
+            "enum": ["human", "agent", "joint"]
           },
           "outcome": {
             "type": "string",
-            "enum": ["approved", "rejected", "other"]
+            "enum": ["approved", "rejected", "other", "conflict"]
           },
           "actor": {
             "type": "string",
-            "description": "Identidade da sessão, papel da credencial humana ou nome da credencial dedicada do agente."
+            "description": "Identidade da sessão, papel da credencial humana, nome da credencial dedicada do agente ou Batuta na resolução conjunta."
+          },
+          "policy": {
+            "type": "string",
+            "enum": ["require_agreement", "human_overrides", "agent_overrides"]
           }
         }
       },
@@ -11235,6 +11239,19 @@
       "Step": {
         "type": "object",
         "properties": {
+          "decisionJoin": {
+            "type": "object",
+            "required": ["agent", "human", "policy"],
+            "description": "Configuração obrigatória do nó DECISION_JOIN. As duas referências também precisam estar em after.",
+            "properties": {
+              "agent": { "type": "string" },
+              "human": { "type": "string" },
+              "policy": {
+                "type": "string",
+                "enum": ["require_agreement", "human_overrides", "agent_overrides"]
+              }
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -11242,6 +11259,7 @@
             "type": "string",
             "enum": [
               "AGENT",
+              "DECISION_JOIN",
               "DO_WHILE",
               "DYNAMIC",
               "EVENT",
@@ -12157,7 +12175,8 @@
             "enum": [
               "local",
               "oidc",
-              "token"
+              "token",
+              "system"
             ]
           },
           "action": {
@@ -12168,6 +12187,9 @@
           },
           "target": {
             "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/TaskDecision"
           },
           "runId": {
             "type": "string"

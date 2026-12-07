@@ -686,7 +686,12 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 		verb, outcome := "task.approve", "approved"
 		if data.Reject {
 			verb, outcome = "task.reject", "rejected"
-			s.fail(run, task, step, "FAILED", "tarefa rejeitada", now)
+			if task.Type == "HUMAN" && run.participatesInDecisionJoin(task.Ref, "human") {
+				task.finish("COMPLETED", data.Output, "", now)
+				run.note(now, task.Ref+" · rejeitada para decisão conjunta")
+			} else {
+				s.fail(run, task, step, "FAILED", "tarefa rejeitada", now)
+			}
 		} else {
 			if err := schemaViolation(step.OutputSchema, data.Output); err != nil {
 				return problem(400, err.Error())
@@ -697,9 +702,11 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 		actor := authenticatedPrincipal(r)
 		if task.Type == "HUMAN" {
 			task.Decision = &Decision{Kind: "human", Outcome: outcome, Actor: actor.actorLabel()}
+			s.auditTaskDecision(actor.Method, verb, run, task, now)
+		} else {
+			s.audit(actor, verb, "task", task.ID, run.ID)
 		}
 		s.advance(run, now)
-		s.audit(actor, verb, "task", task.ID, run.ID)
 		return nil
 	})
 	if err != nil {
@@ -798,9 +805,7 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 			var decision string
 			if t.Type == "AGENT" {
 				decision, _ = data.Output["decision"].(string)
-				switch decision {
-				case "approved", "rejected", "other":
-				default:
+				if !validDecisionOutcome("agent", decision) {
 					return problem(400, "o resultado do agente deve informar decision: approved, rejected ou other")
 				}
 			}
@@ -812,7 +817,7 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 					actor := principalIn(ctx)
 					credential := s.WorkerCredentials[actor.Worker.ID]
 					t.Decision = &Decision{Kind: "agent", Outcome: decision, Actor: credential.Name}
-					s.audit(actor, "task.agent-decision", "task", t.ID, run.ID)
+					s.auditTaskDecision(actor.Method, "task.agent-decision", run, t, now)
 				}
 				run.note(now, t.Ref+" · concluída")
 			}

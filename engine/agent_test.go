@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,14 @@ func TestAgentDecisionUsesDedicatedWorkerAndRecordsProvenance(t *testing.T) {
 			call(t, h, "POST", complete, testWorker, result, 403)
 			call(t, h, "POST", complete, agent.Token, result, 204)
 			call(t, h, "POST", complete, agent.Token, result, 204)
+			journal := call(t, h, "GET", "/api/audit?runId="+started.ID+"&action=task.agent-decision&q="+outcome, testAdmin, "", 200)
+			entries := parse[struct{ Items []AuditEntry }](t, journal).Items
+			if len(entries) != 1 || entries[0].Decision == nil ||
+				*entries[0].Decision != (Decision{Kind: "agent", Outcome: outcome, Actor: "ai-reviewer"}) ||
+				entries[0].Actor != "ai-reviewer" || entries[0].AuthMethod != "token" ||
+				entries[0].Target != claim.Task.ID || strings.Contains(string(journal), agent.Token) {
+				t.Fatalf("wrong agent audit: %s", journal)
+			}
 			run := parse[Run](t, call(t, h, "GET", "/api/runs/"+started.ID, testAdmin, "", 200))
 			review := last(&run, "review")
 			if review.Decision == nil || *review.Decision != (Decision{Kind: "agent", Outcome: outcome, Actor: "ai-reviewer"}) {
