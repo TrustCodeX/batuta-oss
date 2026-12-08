@@ -1019,6 +1019,14 @@
           },
           {
             "in": "query",
+            "name": "includeDeletionStatus",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Administradores podem solicitar a elegibilidade de cada execução para exclusão independente."
+          },
+          {
+            "in": "query",
             "name": "includeInternal",
             "schema": {
               "type": "boolean"
@@ -11927,6 +11935,11 @@
               "CANCELED",
               "TIMED_OUT"
             ]
+          },
+          "deletionStatus": {
+            "type": "string",
+            "enum": ["eligible", "active", "scheduled", "related"],
+            "description": "Disponível com includeDeletionStatus para administradores. Execuções relacionadas exigem exclusão em grupo pela API."
           },
           "correlationId": {
             "type": "string"

@@ -30,7 +30,7 @@ func (s *Store) postgresRun(ctx context.Context, id string) (*Run, error) {
 	return &run, nil
 }
 
-func (s *Store) searchPostgresRuns(ctx context.Context, q url.Values) (Object, error) {
+func (s *Store) searchPostgresRuns(ctx context.Context, q url.Values, includeDeletion bool) (Object, error) {
 	filter := " FROM batuta_record WHERE bucket='runs'"
 	args := []any{}
 	arg := func(value any) string {
@@ -100,6 +100,14 @@ SELECT jsonb_build_object('id',record_key,'name',payload#>'{definition,name}',
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if includeDeletion {
+		if err := populatePostgresDeletionStatus(ctx, tx, items); err != nil {
+			return nil, err
+		}
 	}
 	return Object{"total": total, "items": items}, nil
 }

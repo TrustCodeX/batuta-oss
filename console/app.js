@@ -843,12 +843,23 @@ function compareVersions(d, versions) {
     });
 }
 
-function runTable(items, message, selectable = false) {
+const runDeletionReasons = {
+  active: "Execução ativa", scheduled: "Protegida pelo agendamento", related: "Tem execuções relacionadas",
+};
+
+function runTable(items, message, selectionMode) {
   const headings = ["Workflow", "Execução", "Status", "Correlação", "Iniciada em"];
-  if (selectable) headings.unshift("Selecionar");
+  if (selectionMode) headings.unshift("Selecionar");
+  const checkbox = run => {
+    const blocked = selectionMode === "delete" && run.deletionStatus !== "eligible";
+    const reasonID = "run-selection-" + escape(run.id);
+    return '<input type="checkbox" class="run-select" value="' + escape(run.id) +
+      '" aria-label="Selecionar execução ' + escape(run.id.slice(0, 10)) + '"' +
+      (blocked ? ' disabled aria-describedby="' + reasonID + '"><small class="dim run-selection-reason" id="' + reasonID + '">' +
+        escape(runDeletionReasons[run.deletionStatus] || "Exclusão indisponível") + '</small>' : '>');
+  };
   return table(headings, items.map(r => [
-    ...(selectable ? ['<input type="checkbox" class="run-select" value="' + escape(r.id) +
-      '" aria-label="Selecionar execução ' + escape(r.id.slice(0, 10)) + '">'] : []),
+    ...(selectionMode ? [checkbox(r)] : []),
     escape(r.name) + ' <small>v' + r.version + '</small>',
     '<a class="mono" href="' + runLink(r.id) + '">' + escape(r.id.slice(0, 10)) + '</a>',
     badge(r.status), escape(r.correlationId || "—"), date(r.createdAt),
@@ -867,6 +878,7 @@ async function runs(root, workflowName) {
       '</select><button class="button">Filtrar</button></form>');
   const form = root.querySelector("form");
   let request = 0;
+  let selectionMode = isAdmin() ? "delete" : "";
   async function refresh(offset = 0) {
     const current = ++request;
     const query = new URLSearchParams(new FormData(form));
@@ -879,26 +891,54 @@ async function runs(root, workflowName) {
       query.set(field, boundary.toISOString());
     }
     query.set("offset", offset);
+    if (selectionMode === "delete") query.set("includeDeletionStatus", "true");
     const results = root.querySelector("#results");
     try {
       const found = await api("/api/runs?" + query);
       if (current !== request) return;
-      results.innerHTML = runTable(found.items, "Nenhuma execução encontrada", isAdmin()) +
-        '<div class="row table-foot"><div class="row"><small>' + found.total + ' resultado(s)</small>' +
-        (found.items.length ? writeButton("Ações em lote", "bulk") + writeButton("Excluir selecionadas", "delete-runs", "danger") : "") + '</div><div class="row">' +
+      const hasSelection = selectionMode && found.items.length > 0;
+      const selectAll = '<label class="check"><input type="checkbox" data-select-page> ' +
+        (selectionMode === "delete" ? "Selecionar elegíveis desta página" : "Selecionar esta página") + '</label>';
+      results.innerHTML = (hasSelection ? '<div class="row run-selection-bar">' + selectAll +
+        (selectionMode === "delete" ? button("Excluir selecionadas", "delete-runs", "danger") + button("Ações em lote", "selection-mode") :
+          button("Executar ação em lote", "bulk") + button("Voltar à seleção para exclusão", "selection-mode")) + '</div>' : "") +
+        runTable(found.items, "Nenhuma execução encontrada", selectionMode) +
+        '<div class="row table-foot"><small>' + found.total + ' resultado(s)</small><div class="row">' +
         (offset ? button("Anterior", "prev") : "") + (offset + 50 < found.total ? button("Próxima", "next") : "") + '</div></div>';
       action(results, "prev", () => refresh(offset - 50));
       action(results, "next", () => refresh(offset + 50));
+      action(results, "selection-mode", () => {
+        selectionMode = selectionMode === "delete" ? "bulk" : "delete";
+        return refresh(offset);
+      });
+      const checkboxes = [...results.querySelectorAll(".run-select:enabled")];
+      const selectedIDs = () => checkboxes.filter(input => input.checked).map(input => input.value);
+      if (hasSelection) {
+        const all = results.querySelector("[data-select-page]");
+        const submit = results.querySelector('[data-action="' + (selectionMode === "delete" ? "delete-runs" : "bulk") + '"]');
+        function syncSelection() {
+          const count = selectedIDs().length;
+          all.checked = checkboxes.length > 0 && count === checkboxes.length;
+          all.indeterminate = count > 0 && !all.checked;
+          submit.disabled = count === 0;
+        }
+        all.disabled = checkboxes.length === 0;
+        all.addEventListener("change", () => {
+          for (const checkbox of checkboxes) checkbox.checked = all.checked;
+          syncSelection();
+        });
+        for (const checkbox of checkboxes) checkbox.addEventListener("change", syncSelection);
+        syncSelection();
+      }
       action(results, "delete-runs", () => {
-        const ids = [...results.querySelectorAll(".run-select:checked")].map(input => input.value);
-        if (!ids.length) { announce("Selecione pelo menos uma execução."); return; }
-        confirmDeletion("Excluir execuções", "<p>Exportar e excluir " + ids.length +
-          " execuções selecionadas? Inclua todas as execuções relacionadas na mesma seleção.</p>",
+        const ids = selectedIDs();
+        if (!ids.length) return;
+        confirmDeletion("Excluir execuções", "<p>Exportar e excluir " + ids.length + " execuções selecionadas?</p>",
           "/api/runs/delete", "POST", { ids }, () => refresh());
       });
       action(results, "bulk", () => {
-        const ids = [...results.querySelectorAll(".run-select:checked")].map(input => input.value);
-        if (!ids.length) { announce("Selecione pelo menos uma execução."); return; }
+        const ids = selectedIDs();
+        if (!ids.length) return;
         let outcome;
         modal("Ações em lote", '<p>' + ids.length + ' execuções selecionadas</p><label>Ação<select name="action">' +
           '<option value="pause">Pausar</option><option value="resume">Retomar</option><option value="retry">Repetir falhas</option>' +

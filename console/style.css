@@ -83,6 +83,8 @@ main { min-width: 0; }
 .panel-head { min-height: 61px; padding: 13px 17px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
 .panel-body { padding: var(--panel-pad); }
 .scroll { overflow-x: auto; overscroll-behavior-inline: contain; container: table-panel / inline-size; }
+.run-selection-bar { padding: 10px var(--panel-pad); border-bottom: 1px solid var(--line); }
+.run-selection-reason { display: block; margin-top: 4px; white-space: normal; }
 .table-cell-label { display: none; }
 table { border-collapse: collapse; width: 100%; white-space: nowrap; text-align: left; }
 th { background: #f8faf8; color: var(--dim); font-size: .83rem; font-weight: 650; }

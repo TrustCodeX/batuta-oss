@@ -547,22 +547,26 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 }
 
 type summary struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Version     int       `json:"version"`
-	Status      string    `json:"status"`
-	Correlation string    `json:"correlationId,omitempty"`
-	Created     time.Time `json:"createdAt"`
-	Updated     time.Time `json:"updatedAt"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Version        int       `json:"version"`
+	Status         string    `json:"status"`
+	Correlation    string    `json:"correlationId,omitempty"`
+	Created        time.Time `json:"createdAt"`
+	Updated        time.Time `json:"updatedAt"`
+	DeletionStatus string    `json:"deletionStatus,omitempty"`
 }
 
 func summarizeRun(run *Run) summary {
-	return summary{run.ID, run.Definition.Name, run.Definition.Version, run.Status, run.Correlation, run.Created, run.Updated}
+	return summary{ID: run.ID, Name: run.Definition.Name, Version: run.Definition.Version, Status: run.Status,
+		Correlation: run.Correlation, Created: run.Created, Updated: run.Updated}
 }
 
 func (a *api) runs(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	includeDeletion := authenticatedPrincipal(r).Role == "admin" && q.Get("includeDeletionStatus") == "true"
 	if a.store.pg != nil {
-		page, err := a.store.searchPostgresRuns(r.Context(), r.URL.Query())
+		page, err := a.store.searchPostgresRuns(r.Context(), q, includeDeletion)
 		if err != nil {
 			return err
 		}
@@ -570,7 +574,6 @@ func (a *api) runs(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	return a.show(w, func(s *State) any {
-		q := r.URL.Query()
 		needle := strings.ToLower(q.Get("q"))
 		after, _ := time.Parse(time.RFC3339, q.Get("from"))
 		before, _ := time.Parse(time.RFC3339, q.Get("to"))
@@ -607,7 +610,15 @@ func (a *api) runs(w http.ResponseWriter, r *http.Request) error {
 		}
 		offset, _ := strconv.Atoi(q.Get("offset"))
 		offset = max(0, min(offset, len(items)))
-		return Object{"total": len(items), "items": items[offset:min(offset+limit, len(items))]}
+		page := items[offset:min(offset+limit, len(items))]
+		if includeDeletion && len(page) != 0 {
+			related, protected := s.runRemovalIndex()
+			for i := range page {
+				entry := &page[i]
+				entry.DeletionStatus = deletionStatus(entry.Status, protected[entry.ID], len(related[entry.ID]) > 0)
+			}
+		}
+		return Object{"total": len(items), "items": page}
 	})
 }
 
