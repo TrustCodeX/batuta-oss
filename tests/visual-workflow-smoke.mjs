@@ -307,6 +307,63 @@ try {
   await page.getByRole("heading", { name: name + "-event", exact: true }).waitFor();
   assert.equal((await api("/api/workflows/" + name + "-event/1")).steps[0].event, "pagamento.confirmado");
 
+  const loopName = name + "-loop";
+  const loopPath = "/api/workflows/" + loopName;
+  const originalBody = [
+    { id: "preparar", type: "NOOP" },
+    { id: "avaliacao", type: "AGENT", queue: "avaliar", after: ["preparar"], retries: 2 },
+    { id: "revisao", type: "HUMAN", after: ["avaliacao"], input: { voto: "${avaliacao.decision.outcome}" } },
+    { id: "interno", type: "DO_WHILE", after: ["revisao"], loop: { condition: "false", body: [{ id: "preparar", type: "NOOP" }] } },
+    ...Array.from({ length: 35 }, (_, i) => ({ id: "passo-" + i, type: "NOOP" })),
+  ];
+  await api(loopPath + "/1", "PUT", { steps: [
+    { id: "avaliacao", type: "NOOP" },
+    { id: "ciclo", type: "DO_WHILE", after: ["avaliacao"], input: { items: [1, 2] },
+      loop: { maxIterations: 7, body: originalBody } },
+    { id: "final", type: "NOOP", after: ["ciclo"], input: { externo: "${avaliacao.output}" } },
+  ] }, 201);
+  await page.goto(base + "/#/workflows/edit/" + loopName + "/1");
+  await flow.getByText("Corpo do loop · 39 etapas", { exact: true }).click();
+  await flow.getByRole("button", { name: "Editar avaliacao no loop ciclo", exact: true }).click();
+  assert.equal(await field("ID da etapa").inputValue(), "avaliacao");
+  assert.equal(await field("Tipo").inputValue(), "AGENT");
+  await field("ID da etapa").fill("avaliar");
+  await field("Fila do agente").fill("nova-fila");
+  await node("interno").click();
+  await button("Editar corpo do loop").click();
+  await page.getByText("Corpo do loop · ciclo / interno", { exact: true }).waitFor();
+  await field("ID da etapa").fill("preparar-interno");
+  await button("Voltar ao fluxo anterior").click();
+  assert.equal(await field("ID da etapa").inputValue(), "interno");
+  await button("Voltar ao fluxo anterior").click();
+  assert.equal(await field("Limite de iterações").inputValue(), "7");
+  await field("Limite de iterações").fill("12");
+  await field("Condição para repetir").fill("true");
+  await button("Editar corpo do loop").click();
+  await button("+ Adicionar").click();
+  await field("ID da etapa").fill("nova-etapa");
+  await button("Validar").click();
+  await page.getByText("Definição válida.", { exact: true }).waitFor();
+  await button("Publicar versão").click();
+  await page.waitForURL("**/#/workflows/" + loopName + "/2");
+  const original = await api(loopPath + "/1");
+  const updated = await api(loopPath + "/2");
+  const [outside, loop, final] = updated.steps;
+  const [initial, agent, human, nestedLoop] = loop.loop.body;
+  assert.equal(original.steps[1].loop.body[1].queue, "avaliar");
+  assert.equal(outside.id, "avaliacao");
+  assert.deepEqual(final.input, { externo: "${avaliacao.output}" });
+  assert.deepEqual(loop.input, { items: [1, 2] });
+  assert.equal(loop.loop.maxIterations, 12);
+  assert.equal(loop.loop.condition, "true");
+  assert.equal(loop.loop.body.length, 40);
+  assert.equal(initial.id, "preparar");
+  assert.deepEqual([agent.id, agent.queue, agent.retries, agent.after], ["avaliar", "nova-fila", 2, ["preparar"]]);
+  assert.deepEqual([human.after, human.input], [["avaliar"], { voto: "${avaliar.decision.outcome}" }]);
+  assert.equal(nestedLoop.loop.condition, "false");
+  assert.equal(nestedLoop.loop.body[0].id, "preparar-interno");
+  assert.equal(loop.loop.body.at(-1).id, "nova-etapa");
+
   const large = "/api/workflows/" + name + "-large/1";
   await api(large, "PUT", { steps: Array.from({ length: 200 }, (_, index) => ({
     id: "etapa-" + String(index + 1).padStart(4, "0"), type: "SET", input: { item: index + 1 },

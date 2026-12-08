@@ -178,6 +178,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   };
   if (source) draft.version = nextVersion || source.version + 1;
   delete draft.archived;
+  const scopes = [];
+  let steps = draft.steps;
   let index = 0;
 
   const options = (values, current) => values.map(([value, label]) => '<option value="' + escape(value) + '"' +
@@ -209,7 +211,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     [["diagram", "Diagrama", "builder-canvas"], ["step", "Etapa", "builder-step"], ["workflow", "Workflow", "builder-workflow"]]
       .map(([view, label, pane]) => '<button type="button" class="button" data-builder-pane="' + view +
         '" aria-pressed="' + (view === (source ? "diagram" : "workflow")) + '" aria-controls="' + pane + '">' + label + '</button>').join("") +
-    '</div><div class="builder-grid"><div class="builder-canvas" id="builder-canvas"><div id="builder-graph"></div>' +
+    '</div><div id="builder-scope" class="row builder-scope" hidden></div><div class="builder-grid"><div class="builder-canvas" id="builder-canvas"><div id="builder-graph"></div>' +
     '<section class="panel"><header class="panel-head"><h2>Etapas</h2>' + button("+ Adicionar", "add") +
     '</header><div class="panel-body"><input type="search" data-builder-search aria-label="Buscar etapa no editor" placeholder="Buscar etapa" hidden>' +
     '<div id="builder-list"></div></div></section></div>' +
@@ -229,6 +231,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   const error = root.querySelector("#builder-error");
   const list = root.querySelector("#builder-list");
   const listSearch = root.querySelector("[data-builder-search]");
+  const scopeRoot = root.querySelector("#builder-scope");
   const graphRoot = root.querySelector("#builder-graph");
   const stepRoot = root.querySelector("#builder-step");
   const workspace = root.querySelector(".builder-layout");
@@ -261,7 +264,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     });
   }
   graphRoot.addEventListener("flow-layout-change", event => {
-    draft.layout = event.detail;
+    if (!scopes.length) draft.layout = event.detail;
   });
 
   function fail(reason) {
@@ -283,7 +286,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   function storeStep() {
     const editor = stepRoot.querySelector("form");
     if (!editor) return;
-    const current = draft.steps[index];
+    const current = steps[index];
     if (!editor.checkValidity()) {
       showPane("step");
       editor.reportValidity();
@@ -291,8 +294,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     }
     const data = new FormData(editor);
     const id = data.get("id").trim();
-    if (draft.steps.some((step, i) => step.id === id && i !== index)) throw new Error("Já existe uma etapa com esse ID.");
-    const renamedFields = id === current.id ? [] : ["output", "variables"].map(key => {
+    if (steps.some((step, i) => step.id === id && i !== index)) throw new Error("Já existe uma etapa com esse ID.");
+    const renamedFields = scopes.length || id === current.id ? [] : ["output", "variables"].map(key => {
       const field = meta.querySelector('[data-parameters="' + key + '"]');
       return [key, field, replaceReferences(readCollection(field), current.id, id)];
     });
@@ -334,13 +337,22 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       next.decisionJoin = { agent, human, policy };
       next.after = [...new Set([...next.after, ...[agent, human].filter(Boolean)])];
     }
-    draft.steps[index] = next;
+    if (current.type === "DO_WHILE") {
+      const { condition, maxIterations, ...loop } = current.loop;
+      const expression = data.get("loop-condition");
+      const limit = data.get("loop-limit");
+      next.loop = loop;
+      if (expression.trim()) next.loop.condition = expression;
+      if (limit !== "") next.loop.maxIterations = Number(limit);
+    }
+    steps[index] = next;
     if (current.id !== next.id) {
-      if (draft.layout && Object.hasOwn(draft.layout, current.id)) {
-        draft.layout[next.id] = draft.layout[current.id];
-        delete draft.layout[current.id];
+      const layout = scopes.length ? null : draft.layout;
+      if (layout && Object.hasOwn(layout, current.id)) {
+        layout[next.id] = layout[current.id];
+        delete layout[current.id];
       }
-      for (const step of draft.steps) {
+      for (const step of steps) {
         if (step.after) step.after = step.after.map(dep => dep === current.id ? next.id : dep);
         if (step.afterAny) step.afterAny = step.afterAny.map(dep => dep === current.id ? next.id : dep);
         if (step.decisionJoin) {
@@ -349,7 +361,12 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
           }
         }
       }
-      draft.steps = replaceReferences(draft.steps, current.id, next.id);
+      steps.splice(0, steps.length, ...steps.map(step => {
+        const { loop, ...fields } = step;
+        const rewritten = replaceReferences(fields, current.id, next.id);
+        if (loop) rewritten.loop = loop;
+        return rewritten;
+      }));
       for (const [key, fields, contents] of renamedFields) {
         draft[key] = contents;
         fields.outerHTML = parameterFields(key, key === "output" ? "Saída da execução" : "Variáveis iniciais", contents, escape);
@@ -362,6 +379,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       "id", "type", "after", "afterAny", "input", "when", "require", "optional", "asyncComplete", "mergeOutputs",
       ...(step.type === "SWITCH" ? ["selector"] : []),
       ...(step.type === "DECISION_JOIN" ? ["decisionJoin"] : []),
+      ...(step.type === "DO_WHILE" ? ["loop"] : []),
       ...[...mainFields, ...commonFields, ...(typeFields[step.type] || [])].map(([key]) => key),
     ]);
   }
@@ -391,27 +409,33 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   }
 
   function renderStepList() {
-    listSearch.hidden = draft.steps.length <= 100;
+    listSearch.hidden = steps.length <= 100;
     const query = listSearch.hidden ? "" : listSearch.value.trim().toLowerCase();
-    const filtered = draft.steps.filter(step => step.id.toLowerCase().includes(query));
+    const filtered = steps.filter(step => step.id.toLowerCase().includes(query));
     const shown = listSearch.hidden ? filtered : filtered.slice(0, 25);
     list.innerHTML = shown.map(step =>
-      '<button type="button" class="builder-item' + (step === draft.steps[index] ? ' selected' : '') + '" data-edit-node="' + escape(step.id) +
-      '"' + (step === draft.steps[index] ? ' aria-current="true"' : '') + '><strong>' + escape(step.id) + '</strong><small>' +
+      '<button type="button" class="builder-item' + (step === steps[index] ? ' selected' : '') + '" data-edit-node="' + escape(step.id) +
+      '"' + (step === steps[index] ? ' aria-current="true"' : '') + '><strong>' + escape(step.id) + '</strong><small>' +
       escape(step.type) + '</small></button>',
     ).join("") + (filtered.length > shown.length ? '<small>' + shown.length + ' de ' + filtered.length + ' etapas. Refine a busca pelo ID.</small>' :
       filtered.length ? "" : '<small>Nenhuma etapa encontrada.</small>');
   }
   listSearch.addEventListener("input", renderStepList);
 
-  function renderStructure() {
-    const position = graphRoot.querySelector("batuta-flow")?.position();
-    const open = new Set([...graphRoot.querySelectorAll(".flow-node-body[open]")].map(detail => detail.id));
-    graphRoot.innerHTML = panel("Fluxo", graph(draft, null, { selected: draft.steps[index].id }));
+  function renderStructure(keepView) {
+    const flow = graphRoot.querySelector("batuta-flow");
+    const position = keepView ? flow?.position() : null;
+    const open = new Set(keepView ? [...graphRoot.querySelectorAll(".flow-node-body[open]")].map(detail => detail.id) : []);
+    scopeRoot.hidden = !scopes.length;
+    scopeRoot.innerHTML = scopes.length ? button("Voltar ao fluxo anterior", "leave-loop") +
+      '<strong>Corpo do loop · ' + escape(scopes.map(scope => scope.steps[scope.index].id).join(" / ")) + '</strong>' : "";
+    const nested = scopes.length > 0;
+    graphRoot.innerHTML = panel("Fluxo", graph({ steps, layout: nested ? null : draft.layout }, null,
+      { selected: steps[index].id, movable: !nested }));
     for (const detail of graphRoot.querySelectorAll(".flow-node-body")) if (open.has(detail.id)) detail.open = true;
     graphRoot.querySelector("batuta-flow")?.restore(position);
     renderStepList();
-    const paths = ["workflow.input", "workflow.variables", ...draft.steps.flatMap(step => [
+    const paths = ["workflow.input", "workflow.variables", ...steps.flatMap(step => [
       step.id + ".output", step.id + ".status",
       ...(step.selector ? [step.id + ".output.branch", step.id + ".output.selectedCase"] : []),
     ])];
@@ -419,11 +443,11 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   }
 
   function renderEditor() {
-    const step = draft.steps[index];
+    const step = steps[index];
     const protectedKeys = protectedFields(step);
     const extra = Object.fromEntries(Object.entries(step).filter(([key]) => !protectedKeys.has(key)));
-    const others = draft.steps.filter(({ id }) => id !== step.id);
-    const large = draft.steps.length > 100;
+    const others = steps.filter(({ id }) => id !== step.id);
+    const large = steps.length > 100;
     dependencySelection = large ? { after: new Set(step.after), afterAny: new Set(step.afterAny) } : null;
     const dependencies = (key, title) => large ?
       '<fieldset class="dep-fields" data-dependency-list="' + key + '"><legend>' + title + '</legend>' +
@@ -459,12 +483,16 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<label>Política<select name="decision-policy">' +
       options([["", "Selecione uma política"], ["require_agreement", "Exigir concordância"], ["human_overrides", "Humano prevalece"],
         ["agent_overrides", "Agente prevalece"]], decisionJoin.policy || "") + '</select></label></fieldset>' : "";
+    const loopEditor = step.type === "DO_WHILE" ? '<fieldset class="param-container stack"><legend>Loop</legend>' +
+      '<label>Condição para repetir<textarea name="loop-condition" rows="3">' + escape(step.loop.condition || "") + '</textarea></label>' +
+      inputField("loop-limit", "Limite de iterações", step.loop.maxIterations || "", 'type="number" min="1" max="1000" placeholder="100"') +
+      button("Editar corpo do loop", "enter-loop") + '</fieldset>' : "";
     const settings = step.type === "EVENT" ? eventPicker : '<div class="split">' +
       (typeFields[step.type] || []).map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>';
     stepRoot.innerHTML = panel("Configurar etapa", '<form class="panel-body stack">' +
       '<div class="split">' + inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
       '<label>Tipo<select name="type" aria-label="Tipo">' + options(types.map(type => [type, type]), step.type) + '</select></label></div>' +
-      settings + decisionEditor +
+      settings + decisionEditor + loopEditor +
       dependencies("after", "Executar após") + '<details' + (step.afterAny?.length ? " open" : "") + '><summary>Dependências alternativas</summary>' +
       dependencies("afterAny", "Executar após qualquer uma") + '</details>' +
       switchEditor + '<details' + (step.when || step.require?.length ? " open" : "") + '><summary>Condições e ramificações</summary>' +
@@ -494,7 +522,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   function renderDependencyChoices(group) {
     const selected = dependencySelection[group.dataset.dependencyList];
     const query = group.querySelector("[data-dependency-search]").value.trim().toLowerCase();
-    const matches = draft.steps.filter((step, i) => i !== index && step.id.toLowerCase().includes(query));
+    const matches = steps.filter((step, i) => i !== index && step.id.toLowerCase().includes(query));
     const ids = new Set([...selected, ...matches.slice(0, 20).map(step => step.id)]);
     group.querySelector("[data-dependency-choices]").innerHTML = [...ids].map(id =>
       '<label class="check"><input type="checkbox" value="' + escape(id) + '" data-dependency-choice' +
@@ -508,8 +536,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<input type="hidden" name="' + key + '" value="' + escape(id) + '">').join("");
   }
 
-  function render() {
-    renderStructure();
+  function render(keepView = true) {
+    renderStructure(keepView);
     renderEditor();
   }
 
@@ -525,22 +553,22 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   }
 
   function addStep({ from, to, join, branch } = {}) {
-    let count = draft.steps.length + 1;
-    while (draft.steps.some(step => step.id === "etapa-" + count)) count++;
+    let count = steps.length + 1;
+    while (steps.some(step => step.id === "etapa-" + count)) count++;
     const id = "etapa-" + count;
     const added = { id, type: "SET" };
-    const target = draft.steps.find(step => step.id === to);
+    const target = steps.find(step => step.id === to);
     if (from) added.after = [from];
     if (join === "any") added.require = [{ path: from + ".status", equals: "COMPLETED" }];
     const available = new Set();
     function parents(ref) {
       if (!ref || available.has(ref)) return;
       available.add(ref);
-      const node = draft.steps.find(step => step.id === ref);
+      const node = steps.find(step => step.id === ref);
       for (const parent of [...(node?.after || []), ...(node?.afterAny || [])]) parents(parent);
     }
     parents(from);
-    const sourceStep = draft.steps.find(step => step.id === from);
+    const sourceStep = steps.find(step => step.id === from);
     const scope = [...(sourceStep?.require || []), ...(sourceStep?.when ? [sourceStep.when] : []),
       ...(target?.require || []), ...(target?.when ? [target.when] : [])];
     for (const condition of scope) {
@@ -554,7 +582,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       const key = join === "any" ? "afterAny" : "after";
       target[key] = from ? target[key].map(dep => dep === from ? id : dep) : [id];
     }
-    index = draft.steps.push(added) - 1;
+    index = steps.push(added) - 1;
     render();
     focusStep();
   }
@@ -596,16 +624,16 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       }
       if (target.name !== "type") return;
       const type = target.value;
-      const original = draft.steps[index].type;
+      const original = steps[index].type;
       target.value = original;
       storeStep();
-      const step = draft.steps[index];
+      const step = steps[index];
       if (original === "SWITCH" && caseUsers(step.id).length) throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
       const config = structuredClone(defaults[type] || {});
       const { selector, loop, fanout, decisionJoin, ...retained } = step;
       const newKeys = new Set((typeFields[type] || []).map(([key]) => key));
       for (const [key] of typeFields[original] || []) if (!newKeys.has(key)) delete retained[key];
-      draft.steps[index] = { ...retained, ...config, type, input: { ...config.input, ...step.input } };
+      steps[index] = { ...retained, ...config, type, input: { ...config.input, ...step.input } };
       clearError();
       render();
       stepRoot.querySelector('select[name="type"]').focus();
@@ -613,7 +641,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   });
 
   function caseUsers(id) {
-    return draft.steps.flatMap(step => [step.when, ...(step.require || [])].filter(item => item && switchCaseIndex(item, id) !== null));
+    return steps.flatMap(step => [step.when, ...(step.require || [])].filter(item => item && switchCaseIndex(item, id) !== null));
   }
 
   root.addEventListener("click", async ({ target }) => {
@@ -632,7 +660,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     }
     const action = control.dataset.action;
     const { editNode, insertFrom, insertTo, insertJoin, insertBranch, addCondition: condition, addBranch, removeCase } = control.dataset;
-    if (!action && editNode === undefined && insertJoin === undefined && condition === undefined &&
+    const { editLoop, loopStep } = control.dataset;
+    if (!action && editNode === undefined && editLoop === undefined && insertJoin === undefined && condition === undefined &&
       addBranch === undefined && removeCase === undefined && !control.matches("[data-remove-condition]")) return;
     try {
       clearError();
@@ -649,14 +678,33 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         addCondition(condition, { path: "", equals: "" });
         return;
       }
-      if (editNode !== undefined || insertJoin !== undefined) {
+      if (editNode !== undefined || editLoop !== undefined || insertJoin !== undefined) {
         control.closest("batuta-flow")?.setExpanded(false);
       }
-      const before = draft.steps[index].id;
+      const before = steps[index].id;
       if (action !== "remove") storeStep();
-      const resolveEditedID = id => id === before ? draft.steps[index].id : id;
+      const resolveEditedID = id => id === before ? steps[index].id : id;
+      if (action === "enter-loop" || editLoop !== undefined) {
+        const parentIndex = editLoop === undefined ? index : steps.findIndex(step => step.id === resolveEditedID(editLoop));
+        const body = steps[parentIndex]?.loop?.body;
+        if (!body?.length) return;
+        scopes.push({ steps, index: parentIndex });
+        steps = body;
+        index = Math.max(0, steps.findIndex(step => step.id === loopStep));
+        listSearch.value = "";
+        render(false);
+        focusStep();
+        return;
+      }
+      if (action === "leave-loop") {
+        ({ steps, index } = scopes.pop());
+        listSearch.value = "";
+        render(false);
+        focusStep();
+        return;
+      }
       if (editNode !== undefined) {
-        const selected = draft.steps.findIndex(step => step.id === resolveEditedID(editNode));
+        const selected = steps.findIndex(step => step.id === resolveEditedID(editNode));
         if (selected >= 0) index = selected;
         render();
         focusStep();
@@ -666,10 +714,10 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         from: resolveEditedID(insertFrom), to: resolveEditedID(insertTo), join: insertJoin,
         branch: insertBranch === undefined ? undefined : Number(insertBranch),
       });
-      if (addBranch !== undefined) return addStep({ from: draft.steps[index].id, branch: Number(addBranch) });
+      if (addBranch !== undefined) return addStep({ from: steps[index].id, branch: Number(addBranch) });
       if (removeCase !== undefined) {
         const at = Number(removeCase);
-        const step = draft.steps[index];
+        const step = steps[index];
         const uses = caseUsers(step.id);
         if (uses.some(item => switchCaseIndex(item, step.id) === at)) throw new Error("Desassocie as etapas deste caso antes de removê-lo.");
         step.selector.cases.splice(at, 1);
@@ -678,7 +726,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         return;
       }
       if (action === "case") {
-        const cases = draft.steps[index].selector.cases;
+        const cases = steps[index].selector.cases;
         let suffix = cases.length + 1;
         while (cases.includes("caso-" + suffix)) suffix++;
         cases.push("caso-" + suffix);
@@ -690,19 +738,20 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       if (action === "add") return addStep();
       if (action === "graph") render();
       if (action === "remove") {
-        if (draft.steps.length === 1) throw new Error("O workflow precisa de pelo menos uma etapa.");
-        const { id } = draft.steps[index];
-        if (draft.steps.some(step => step.id !== id &&
+        if (steps.length === 1) throw new Error(scopes.length ? "O loop precisa de pelo menos uma etapa." : "O workflow precisa de pelo menos uma etapa.");
+        const { id } = steps[index];
+        if (steps.some(step => step.id !== id &&
           [step.when, ...(step.require || [])].some(item => item && conditionRef(item.path, id)))) {
           throw new Error("Remova as condições que referenciam esta etapa antes de excluí-la.");
         }
-        draft.steps.splice(index, 1);
-        if (draft.layout) delete draft.layout[id];
-        for (const step of draft.steps) {
+        steps.splice(index, 1);
+        const layout = scopes.length ? null : draft.layout;
+        if (layout) delete layout[id];
+        for (const step of steps) {
           if (step.after) step.after = step.after.filter(dep => dep !== id);
           if (step.afterAny) step.afterAny = step.afterAny.filter(dep => dep !== id);
         }
-        index = Math.min(index, draft.steps.length - 1);
+        index = Math.min(index, steps.length - 1);
         render();
         focusStep();
       }

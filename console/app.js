@@ -468,16 +468,20 @@ function joinInputs(step) {
       '<span class="flow-input-terminal" aria-hidden="true"></span>' + escape(ref) + '</li>').join("") + '</ul></div>').join("");
 }
 
-function flowNodeBody(step, task) {
+function flowNodeBody(step, task, editor) {
   const details = '<details class="flow-node-body" id="flow-body-' + escape(step.id) + '">';
   if (step.type === "DO_WHILE" && step.loop?.body?.length) {
     const body = step.loop.body;
     const iteration = task?.iteration ? ' · Iteração ' + task.iteration : '';
     return details + '<summary>Corpo do loop · ' + body.length + (body.length === 1 ? ' etapa' : ' etapas') +
-      iteration + '</summary><ul>' + body.map(item => '<li><strong>' + escape(item.id) + '</strong><small>' + escape(item.type) +
-      (item.after?.length ? ' · Após ' + escape(item.after.join(", ")) : "") +
-      (item.afterAny?.length ? ' · Após qualquer ' + escape(item.afterAny.join(", ")) : "") +
-      '</small></li>').join("") + '</ul></details>';
+      iteration + '</summary><ul>' + body.map(item => {
+        const info = '<strong>' + escape(item.id) + '</strong><small>' + escape(item.type) +
+          (item.after?.length ? ' · Após ' + escape(item.after.join(", ")) : "") +
+          (item.afterAny?.length ? ' · Após qualquer ' + escape(item.afterAny.join(", ")) : "") + '</small>';
+        return '<li>' + (editor ? '<button type="button" class="flow-loop-step" data-edit-loop="' + escape(step.id) +
+          '" data-loop-step="' + escape(item.id) + '" aria-label="Editar ' + escape(item.id) + ' no loop ' + escape(step.id) + '">' +
+          info + '</button>' : info) + '</li>';
+      }).join("") + '</ul></details>';
   }
   if (step.type === "FORK_JOIN_DYNAMIC") {
     if (!task?.children?.length) return '<div class="flow-node-note">Ramos definidos na execução</div>';
@@ -622,11 +626,11 @@ function graph(d, tasks = null, editor = null, runID = null, existing = null) {
         '" aria-controls="run-inspector" aria-expanded="' + selected + '">' + info + '</a>' :
       tasks ? '<button type="button"' + attrs + ' data-inspect-node="' + escape(step.id) +
         '" aria-label="Ver etapa ' + escape(step.id) + '" aria-controls="run-inspector" aria-expanded="' + selected + '">' + info + '</button>' : '<div' + attrs + '>' + info + '</div>';
-    const move = editor ? '<button type="button" class="flow-move" data-move-node="' + escape(step.id) +
+    const move = editor && editor.movable !== false ? '<button type="button" class="flow-move" data-move-node="' + escape(step.id) +
       '" aria-label="Mover etapa ' + escape(step.id) + '" title="Arraste ou use as setas"><span aria-hidden="true"></span></button>' : "";
     return '<div' + data + '>' + main + move +
       (step.type === "SWITCH" && step.selector ? switchOutputs(step, outgoing.get(step.id) || [], latest, editor) : "") +
-      (join ? joinInputs(step) : flowNodeBody(step, latest)) + '</div>';
+      (join ? joinInputs(step) : flowNodeBody(step, latest, editor)) + '</div>';
   }
   const insertHTML = edge =>
       '<button type="button" class="flow-insert" data-insert-from="' + escape(edge.from) + '" data-insert-to="' + escape(edge.to) +
