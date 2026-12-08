@@ -85,6 +85,63 @@ func TestPostgresHistoryMatchesFileFiltersAndDeletion(t *testing.T) {
 			t.Fatalf("%s: memory=%v PostgreSQL=%v", path, mem, sql)
 		}
 	}
+	for _, store := range []*Store{file, pg} {
+		if err := store.update(func(state *State) error {
+			state.Schedules["fleet"] = Schedule{Name: "fleet", Enabled: true, Last: &base, LastRun: "last-scheduled"}
+			key := fingerprint([]any{"fleet", base.UnixNano()})
+			state.ScheduleExecutions[key] = ScheduleExecution{ID: key, Run: "second", Status: "EXECUTED"}
+			for _, run := range []*Run{
+				{ID: "runs-with-children", Status: "COMPLETED", Tasks: map[string][]*Task{"step": {{Child: "one-child", Children: []string{"part-child", "expired-child"}}}}},
+				{ID: "one-child", Status: "COMPLETED"},
+				{ID: "part-child", Status: "COMPLETED"},
+				{ID: "runs-parent", Status: "COMPLETED"},
+				{ID: "uses-parent", Parent: "runs-parent", Status: "COMPLETED", Implicit: true},
+				{ID: "runs-previous", Status: "COMPLETED"},
+				{ID: "rerun", Previous: "runs-previous", Status: "FAILED"},
+				{ID: "last-scheduled", Status: "COMPLETED"},
+				{ID: "runs-active", Status: "RUNNING"},
+				{ID: "runs-stale", Parent: "expired-parent", Previous: "expired-rerun", Status: "COMPLETED"},
+			} {
+				run.Created, run.Updated = base, base
+				state.Runs[run.ID] = run
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{"", "&q=runs-&includeInternal=false"} {
+		path := "/api/runs?includeDeletionStatus=true" + query
+		mem := parse[Object](t, call(t, memRouter, "GET", path, testAdmin, "", 200))
+		sql := parse[Object](t, call(t, pgRouter, "GET", path, testAdmin, "", 200))
+		if !reflect.DeepEqual(mem, sql) {
+			t.Fatalf("%s: memory=%v PostgreSQL=%v", path, mem, sql)
+		}
+		statuses := map[string]string{}
+		for _, value := range sql["items"].([]any) {
+			item := value.(map[string]any)
+			statuses[item["id"].(string)] = item["deletionStatus"].(string)
+		}
+		if statuses["runs-with-children"] != "related" || statuses["runs-parent"] != "related" ||
+			statuses["runs-previous"] != "related" || statuses["runs-stale"] != "eligible" || statuses["runs-active"] != "active" {
+			t.Fatalf("incorrect eligibility: %v", statuses)
+		}
+		if query == "" && (statuses["one-child"] != "related" || statuses["part-child"] != "related" ||
+			statuses["first"] != "eligible" || statuses["second"] != "scheduled" || statuses["last-scheduled"] != "scheduled") {
+			t.Fatalf("incorrect full-page eligibility: %v", statuses)
+		}
+	}
+	// Remove fixtures before checking the existing cache and metrics assertions.
+	if err := pg.update(func(state *State) error {
+		for id := range state.Runs {
+			if id != "first" && id != "second" && id != "hidden" {
+				delete(state.Runs, id)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	const scopedToken = "workflow-client-postgres-test"
 	pg.workflowClient, err = newWorkflowClientAccess(scopedToken, "smoke", testAdmin, testWorker, pg.metricsToken)
 	if err != nil {

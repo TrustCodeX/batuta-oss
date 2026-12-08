@@ -104,6 +104,21 @@ func (s *State) runRemovalIndex() (map[string][]string, map[string]bool) {
 	return related, protected
 }
 
+// The console offers independent deletions. The deletion API can also remove
+// a complete group of related executions in one request.
+func deletionStatus(status string, protected, related bool) string {
+	switch {
+	case !final(status):
+		return "active"
+	case protected:
+		return "scheduled"
+	case related:
+		return "related"
+	default:
+		return "eligible"
+	}
+}
+
 func (s *State) removableRuns(ids []string, related map[string][]string, protected map[string]bool) ([]*Run, error) {
 	selected := map[string]bool{}
 	result := []*Run{}
