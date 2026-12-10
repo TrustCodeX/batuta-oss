@@ -582,7 +582,7 @@ func viewerCanRead(pattern string) bool {
 		"GET /api/decisions", "GET /api/decisions/{name}/{version}",
 		"GET /api/runs/{id}/graph/mermaid", "GET /api/runs/{id}/steps/{ref}",
 		"GET /api/human-tasks", "GET /api/runs/{id}/signals", "GET /api/runs/{id}/signals/{signal}",
-		"GET /api/runs/{id}/changes", "GET /api/runs/{id}/graph", "GET /api/runs/{id}/relations", "GET /api/runs/{id}/tasks", "GET /api/runs/{id}/history",
+		"GET /api/runs/{id}/changes", "GET /api/runs/{id}/graph", "GET /api/runs/{id}/relations", "GET /api/runs/{id}/tasks", "GET /api/runs/{id}/history", "GET /api/runs/{id}/worker-logs",
 		"GET /api/task-attempts/{id}", "GET /api/task-attempts/{id}/logs", "GET /api/task-attempts/failures",
 		"GET /api/session", "GET /api/overview", "GET /api/projects", "GET /api/workflows", "GET /api/workflows/{name}/{version}",
 		"GET /api/workflows/{name}/versions", "GET /api/workflows/{name}/diff", "GET /api/workflows/{name}/concurrency",

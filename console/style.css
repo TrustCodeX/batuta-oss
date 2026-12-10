@@ -259,6 +259,9 @@ a.flow-node-main:hover, button.flow-node-main:hover { box-shadow: inset 0 0 0 1p
 .run-history > .panel-body { max-height: 320px; overflow: auto; border-top: 1px solid var(--line); }
 .history { margin: 0; padding-left: 19px; }
 .history li { padding: 4px 0; }
+.worker-log-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.worker-logs li + li { border-top: 1px solid var(--line); }
+.worker-logs .worker-log-message { margin-top: 4px; }
 dialog { width: min(calc(100vw - 24px), 715px); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); border-radius: 14px; padding: 0; color: var(--ink); }
 dialog::backdrop { background: #1429228c; }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -141,7 +142,11 @@ func compactRun(r *Run, includeDefinition bool) Object {
 		return nil
 	}
 	nodes := make(map[string][]Object, len(r.Tasks))
+	workerLogTotal := 0
 	for ref, attempts := range r.Tasks {
+		for _, task := range attempts {
+			workerLogTotal += len(task.Logs)
+		}
 		if len(attempts) == 0 {
 			continue
 		}
@@ -168,7 +173,7 @@ func compactRun(r *Run, includeDefinition bool) Object {
 		"id": r.ID, "implicit": r.Implicit, "status": r.Status, "createdAt": r.Created, "startedAt": r.Admitted, "updatedAt": r.Updated,
 		"correlationId": r.Correlation, "parentId": r.Parent, "previousId": r.Previous, "triggerEventId": r.TriggerEvent,
 		"reasonForIncompletion": r.Reason, "output": r.Output, "signals": r.Signals,
-		"tasks": nodes, "historyTotal": len(r.History),
+		"tasks": nodes, "historyTotal": len(r.History), "workerLogTotal": workerLogTotal,
 	}
 	if includeDefinition {
 		view["definition"] = graphDefinition(r.Definition)
@@ -320,6 +325,56 @@ func (a *api) runHistory(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		return viewPage(run.History, offset, limit)
+	})
+}
+
+type runWorkerLog struct {
+	Log
+	TaskID  string `json:"taskId"`
+	Ref     string `json:"ref"`
+	Attempt int    `json:"attempt"`
+	Worker  string `json:"worker,omitempty"`
+}
+
+func (a *api) runWorkerLogs(w http.ResponseWriter, r *http.Request) error {
+	offset, limit, err := readViewPage(r)
+	if err != nil {
+		return err
+	}
+	page := func(run *Run) Object {
+		logs := []runWorkerLog{}
+		for _, attempts := range run.Tasks {
+			for _, task := range attempts {
+				for _, log := range task.Logs {
+					logs = append(logs, runWorkerLog{Log: log, TaskID: task.ID, Ref: task.Ref, Attempt: task.Attempt, Worker: task.Worker})
+				}
+			}
+		}
+		sort.SliceStable(logs, func(i, j int) bool {
+			if logs[i].At.Equal(logs[j].At) {
+				return logs[i].TaskID < logs[j].TaskID
+			}
+			return logs[i].At.After(logs[j].At)
+		})
+		return viewPage(logs, offset, limit)
+	}
+	id := r.PathValue("id")
+	if a.store.pg != nil {
+		run, err := a.store.postgresRun(r.Context(), id)
+		if err != nil {
+			return err
+		}
+		if run == nil {
+			return problem(404, "execução não encontrada")
+		}
+		respond(w, http.StatusOK, page(run))
+		return nil
+	}
+	return a.show(w, func(s *State) any {
+		if run := s.Runs[id]; run != nil {
+			return page(run)
+		}
+		return nil
 	})
 }
 
