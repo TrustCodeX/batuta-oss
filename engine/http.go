@@ -197,6 +197,7 @@ func (a *api) router() http.Handler {
 		{"GET /api/runs/{id}/relations", a.runRelations},
 		{"GET /api/runs/{id}/tasks", a.runTasks},
 		{"GET /api/runs/{id}/history", a.runHistory},
+		{"GET /api/runs/{id}/worker-logs", a.runWorkerLogs},
 		{"GET /api/runs/{id}/signals", a.listRunSignals},
 		{"POST /api/runs/{id}/signals", a.sendRunSignal},
 		{"GET /api/runs/{id}/signals/{signal}", a.getRunSignal},

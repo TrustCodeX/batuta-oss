@@ -180,6 +180,22 @@ func TestPostgresHistoryMatchesFileFiltersAndDeletion(t *testing.T) {
 	if len(replica.state.Runs) != 0 {
 		t.Fatal("finished family remained in the active cache")
 	}
+	if err := pg.update(func(state *State) error {
+		state.Runs["completed-child"].Tasks = map[string][]*Task{"step": {
+			{ID: "first-try", Ref: "step", Attempt: 1, Worker: "worker-a", Logs: []Log{{At: base, Message: "first attempt"}}},
+			{ID: "second-try", Ref: "step", Attempt: 2, Worker: "worker-b", Logs: []Log{{At: base.Add(time.Second), Message: "second attempt"}}},
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workerLogs := parse[struct {
+		Items []runWorkerLog
+		Total int
+	}](t, call(t, pgRouter, "GET", "/api/runs/completed-child/worker-logs", testAdmin, "", 200))
+	if workerLogs.Total != 2 || len(workerLogs.Items) != 2 || workerLogs.Items[0].TaskID != "second-try" || workerLogs.Items[1].TaskID != "first-try" {
+		t.Fatalf("historical log stream lost attempts: %+v", workerLogs)
+	}
 	call(t, pgRouter, "GET", "/api/runs/completed-child", testAdmin, "", 200)
 	reply := call(t, pgRouter, "DELETE", "/api/runs/first", testAdmin, "", 200)
 	var export runRemoval

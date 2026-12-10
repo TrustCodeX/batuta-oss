@@ -975,7 +975,7 @@ function taskDetail(t, run) {
       '<a class="button" href="' + runLink(id) + '">' + escape(t.branches?.[index] || "Iteração " + (index + 1)) + '</a>').join("") + '</div>' : "") +
     (payloadLinks.length ? '<div class="row">' + payloadLinks.map(id =>
       button("Baixar payload " + escape(id.slice(0, 8)), "payload-" + id)).join("") + '</div>' : "") +
-    (t.logs?.length ? '<div><h3>Logs</h3>' + history(t.logs) + '</div>' : "") + (actions ? '<div class="row">' + actions + '</div>' : "");
+    (t.logs?.length ? '<div><h3>Logs</h3>' + history(t.logs, true) + '</div>' : "") + (actions ? '<div class="row">' + actions + '</div>' : "");
 }
 
 function bindTaskActions(inspector, run, task, refresh) {
@@ -1015,8 +1015,9 @@ function findPayloads(value) {
   return [/^[a-f0-9]{64}$/.test(ref) ? ref : null, ...Object.values(value).flatMap(findPayloads)].filter(Boolean);
 }
 
-function history(logs) {
-  return '<ol class="history">' + logs.map(log => '<li><small>' + date(log.at) + '</small> ' + escape(log.message) + '</li>').join("") + '</ol>';
+function history(logs, multiline = false) {
+  return '<ol class="history">' + logs.map(log => '<li><small>' + date(log.at) + '</small> ' +
+    (multiline ? '<span class="worker-log-message">' + escape(log.message) + '</span>' : escape(log.message)) + '</li>').join("") + '</ol>';
 }
 
 async function run(root, id, selectedTask) {
@@ -1033,6 +1034,8 @@ async function run(root, id, selectedTask) {
   let pageTasks = new Map();
   let attemptQuery = "", attemptOffset = 0, historyOffset = 0, historyRequest = 0;
   const pageSize = 25;
+  const workerLogPageSize = 50;
+  let workerLogOffset = 0, workerLogRequest, workerLogKey;
   const terminal = value => ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED"].includes(value.status);
 
   if (selectedTask) {
@@ -1160,6 +1163,43 @@ async function run(root, id, selectedTask) {
     }
   }
 
+  async function paintWorkerLogs(focusAction) {
+    const panel = root.querySelector("#run-worker-logs");
+    if (!panel.open) {
+      workerLogRequest?.abort();
+      workerLogKey = undefined;
+      return;
+    }
+    const key = workerLogOffset + ":" + (workerLogOffset ? "older" : snapshot.workerLogTotal ?? snapshot.updatedAt);
+    if (workerLogKey === key) return;
+    workerLogKey = key;
+    workerLogRequest?.abort();
+    const controller = workerLogRequest = new AbortController();
+    const body = panel.querySelector("[data-worker-logs]");
+    try {
+      const query = new URLSearchParams({ limit: workerLogPageSize, offset: workerLogOffset });
+      const page = await api(endpoint + "/worker-logs?" + query, "GET", undefined, { signal: controller.signal });
+      if (controller.signal.aborted || !panel.isConnected || !panel.open) return;
+      const top = body.scrollTop;
+      body.innerHTML = (page.items.length ? '<ol class="history worker-logs">' + page.items.map(log =>
+        '<li><div class="row"><small>' + date(log.at) + '</small><a class="text-link" href="' + runLink(id, log.taskId) + '">' +
+        escape(log.ref) + ' · Tentativa ' + log.attempt + '</a>' + (log.worker ? '<small>' + escape(log.worker) + '</small>' : "") +
+        '</div><p class="worker-log-message">' + escape(log.message) + '</p></li>').join("") + '</ol>' :
+        '<p class="dim">Nenhum log de worker nesta execução.</p>') +
+        (page.total > workerLogPageSize ? '<div class="row table-foot"><small>' + (workerLogOffset + 1) + '–' +
+          (workerLogOffset + page.items.length) + ' de ' + page.total + '</small><div class="row">' +
+          (workerLogOffset > 0 ? button("Mais recentes", "newer-worker-logs") : "") +
+          (workerLogOffset + workerLogPageSize < page.total ? button("Mais antigos", "older-worker-logs") : "") + '</div></div>' : "");
+      body.scrollTop = focusAction ? 0 : top;
+      if (focusAction) (body.querySelector('[data-action="' + focusAction + '"]') || panel.querySelector("summary"))
+        .focus({ preventScroll: true });
+    } catch (error) {
+      if (controller.signal.aborted || !body.isConnected) return;
+      workerLogKey = undefined;
+      body.innerHTML = '<p role="alert">' + escape(error.message) + '</p>' + button("Tentar novamente", "retry-worker-logs");
+    }
+  }
+
   function paint() {
     const active = root.contains(document.activeElement) ? document.activeElement : null;
     const flow = root.querySelector("batuta-flow");
@@ -1187,6 +1227,7 @@ async function run(root, id, selectedTask) {
     if (focus) root.querySelector(focus)?.focus({ preventScroll: true });
     if (!searchTimer) paintAttempts();
     paintHistory();
+    paintWorkerLogs();
   }
 
   function closeInspector() {
@@ -1202,6 +1243,12 @@ async function run(root, id, selectedTask) {
     const actionName = control.dataset.action;
     if (actionName === "close-inspector") return closeInspector();
     if (actionName === "reload-attempt") return paintInspector();
+    if (actionName === "retry-worker-logs") return paintWorkerLogs();
+    if (["newer-worker-logs", "older-worker-logs"].includes(actionName)) {
+      control.parentElement.querySelectorAll("button").forEach(button => { button.disabled = true; });
+      workerLogOffset += actionName === "older-worker-logs" ? workerLogPageSize : -workerLogPageSize;
+      return paintWorkerLogs(actionName);
+    }
     if (["previous-attempts", "next-attempts"].includes(actionName)) {
       attemptOffset += actionName === "next-attempts" ? pageSize : -pageSize;
       paintAttempts(actionName);
@@ -1277,6 +1324,7 @@ async function run(root, id, selectedTask) {
 
   paint();
   root.querySelector("#run-history").addEventListener("toggle", paintHistory);
+  root.querySelector("#run-worker-logs").addEventListener("toggle", () => paintWorkerLogs());
   refresh();
   const previousCleanup = cleanup;
   const clock = setInterval(() => {
@@ -1290,6 +1338,7 @@ async function run(root, id, selectedTask) {
     pending?.abort();
     detailRequest?.abort();
     pageRequest?.abort();
+    workerLogRequest?.abort();
   };
 }
 
@@ -1309,6 +1358,7 @@ function renderRun(root, id, r, refresh, toggleLive, live, disconnected) {
       panel("Tentativas e logs", '<div class="panel-body stack"><h3>Duração por tentativa</h3>' +
         '<input type="search" data-attempt-search aria-label="Buscar etapa ou tentativa" placeholder="Buscar etapa ou tentativa">' +
         '<div data-attempts-page></div></div>') +
+      '<details class="panel run-history" id="run-worker-logs"><summary></summary><div class="panel-body" data-worker-logs></div></details>' +
       '<div data-run-signals></div><div data-run-io></div>' +
       '<details class="panel run-history" id="run-history"><summary></summary><div class="panel-body" data-run-history></div></details>';
   }
@@ -1344,6 +1394,8 @@ function renderRun(root, id, r, refresh, toggleLive, live, disconnected) {
   io.innerHTML = panel("Entrada e saída", '<div class="split panel-body"><div><h3>Entrada</h3>' + pre(r.input) +
     '</div><div><h3>Saída</h3>' + pre(r.output) + '</div></div>');
   root.querySelector("#run-history summary").textContent = "Linha do tempo · " + r.historyTotal + " registros";
+  root.querySelector("#run-worker-logs summary").textContent = "Logs dos workers" +
+    (r.workerLogTotal === undefined ? "" : " · " + r.workerLogTotal + (r.workerLogTotal === 1 ? " registro" : " registros"));
   action(root, "refresh", () => refresh(true));
   action(root, "live", toggleLive);
   action(root, "trigger-event", () => showEventDetails(r.triggerEventId));

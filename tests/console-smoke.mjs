@@ -97,6 +97,9 @@ try {
     assert.equal(denied.status, 403);
     assert.match((await denied.json()).error, /sem acesso à fila/);
   }
+  const workerLogs = page.locator("#run-worker-logs");
+  await workerLogs.getByText("Logs dos workers · 0 registros", { exact: true }).click();
+  await workerLogs.getByText("Nenhum log de worker nesta execução.", { exact: true }).waitFor();
   await promisify(execFile)(process.env.BATUTA_PYTHON || "python3", [pythonWorker, "--once"], {
     timeout: 25000,
     env: {
@@ -109,6 +112,10 @@ try {
   });
 
   await page.getByRole("button", { name: "Atualização automática" }).waitFor();
+  await workerLogs.getByText("Reserva demonstrativa processada", { exact: true }).waitFor();
+  await workerLogs.getByText("smoke-" + name, { exact: true }).waitFor();
+  assert.equal(await workerLogs.getByRole("link", { name: "reservar · Tentativa 1", exact: true }).getAttribute("href"),
+    "#/runs/" + runID + "/" + graph.nodes.find(node => node.ref === "reservar").taskId);
   const approval = flow.getByRole("link", { name: /^aprovar\b/ });
   await approval.waitFor({ timeout: 10000 });
   await flow.getByRole("button", { name: "Redefinir zoom" }).filter({ hasText: "115%" }).waitFor();

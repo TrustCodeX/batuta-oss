@@ -69,7 +69,31 @@ func TestRunGraphChangesAndRedactedAttempts(t *testing.T) {
 	if logs.Total != 1 || logs.Items[0].Message != "still working" {
 		t.Fatalf("unexpected logs %+v", logs)
 	}
+	baseline := parse[struct{ UpdatedAt time.Time }](t, call(t, h, "GET", path+"?view=compact", testAdmin, "", 200))
+	call(t, h, "POST", update+"/logs", testWorker, `{"lease":"`+claim.Task.Lease+`","message":"line one\nline two"}`, 204)
+	change := parse[Object](t, call(t, h, "GET", path+"/changes?view=compact&wait=0&after="+
+		url.QueryEscape(baseline.UpdatedAt.Format(time.RFC3339Nano)), testAdmin, "", 200))
+	if change["workerLogTotal"] != float64(2) || change["status"] != "RUNNING" {
+		t.Fatalf("log write did not notify the active execution: %v", change)
+	}
+	call(t, h, "GET", path+"/worker-logs", testWorker, "", 401)
+	call(t, h, "GET", path+"/worker-logs?offset=-1", testAdmin, "", 400)
+	call(t, h, "GET", "/api/runs/missing/worker-logs", testAdmin, "", 404)
+	page := parse[struct {
+		Items []runWorkerLog
+		Total int
+	}](t, call(t, h, "GET", path+"/worker-logs?limit=1", testAdmin, "", 200))
+	if page.Total != 2 || len(page.Items) != 1 || page.Items[0].Message != "line one\nline two" ||
+		page.Items[0].Ref != "stock" || page.Items[0].TaskID != claim.Task.ID || page.Items[0].Attempt != 1 || page.Items[0].Worker != "test-watch" {
+		t.Fatalf("unexpected execution worker logs: %+v", page)
+	}
 	call(t, h, "POST", update+"/complete", testWorker, `{"lease":"`+claim.Task.Lease+`","output":{"ok":true}}`, 204)
+	previous := parse[struct {
+		Items []runWorkerLog
+	}](t, call(t, h, "GET", path+"/worker-logs?offset=1&limit=1", testAdmin, "", 200))
+	if len(previous.Items) != 1 || previous.Items[0].Message != "still working" {
+		t.Fatalf("worker logs disappeared after completion: %+v", previous)
+	}
 	tasks := parse[struct {
 		Items []Task
 		Total int
