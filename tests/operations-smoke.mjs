@@ -27,7 +27,8 @@ try {
   await page.getByLabel("ID da etapa").fill("reservar");
   await page.getByLabel("Tipo", { exact: true }).selectOption("WORKER");
   await page.getByLabel("Fila", { exact: true }).fill(name);
-  await page.getByLabel("preparar", { exact: true }).check();
+  await page.getByText("Dependências", { exact: true }).click();
+  await page.getByRole("group", { name: "Executar após", exact: true }).getByLabel("preparar", { exact: true }).check();
   await page.getByRole("button", { name: "Atualizar grafo" }).click();
   await page.getByText("Após preparar", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Validar", exact: true }).click();

@@ -181,6 +181,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   const scopes = [];
   let steps = draft.steps;
   let index = 0;
+  let renderedStep;
 
   const options = (values, current) => values.map(([value, label]) => '<option value="' + escape(value) + '"' +
     (value === current ? " selected" : "") + ">" + escape(label) + '</option>').join("");
@@ -289,6 +290,9 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     const current = steps[index];
     if (!editor.checkValidity()) {
       showPane("step");
+      for (const details of editor.querySelectorAll("details")) {
+        if (details.querySelector(":invalid")) details.open = true;
+      }
       editor.reportValidity();
       throw new Error("Confira os campos da etapa atual.");
     }
@@ -346,6 +350,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       if (limit !== "") next.loop.maxIterations = Number(limit);
     }
     steps[index] = next;
+    renderedStep.id = id;
     if (current.id !== next.id) {
       const layout = scopes.length ? null : draft.layout;
       if (layout && Object.hasOwn(layout, current.id)) {
@@ -444,6 +449,13 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
 
   function renderEditor() {
     const step = steps[index];
+    const openSections = renderedStep?.steps === steps && renderedStep.id === step.id ?
+      new Set([...stepRoot.querySelectorAll("details[open][data-node-section]")].map(section => section.dataset.nodeSection)) : null;
+    renderedStep = { steps, id: step.id };
+    const section = (key, title, body, initiallyOpen = false) =>
+      '<details class="node-editor-section" data-node-section="' + key + '"' +
+      ((openSections ? openSections.has(key) : initiallyOpen) ? ' open' : '') +
+      '><summary>' + title + '</summary><div class="node-editor-section-body">' + body + '</div></details>';
     const protectedKeys = protectedFields(step);
     const extra = Object.fromEntries(Object.entries(step).filter(([key]) => !protectedKeys.has(key)));
     const others = steps.filter(({ id }) => id !== step.id);
@@ -454,18 +466,17 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<input type="search" aria-label="Buscar em ' + title + '" placeholder="Buscar pelo ID" data-dependency-search>' +
       '<div data-dependency-choices></div><div data-dependency-values></div></fieldset>' :
       '<fieldset class="dep-fields"><legend>' + title + '</legend>' +
-      (others.length ? others.map(other => '<label class="check"><input type="checkbox" name="' + key + '" value="' + escape(other.id) + '"' +
+      '<div class="node-editor-dependency-options">' + others.map(other => '<label class="check"><input type="checkbox" name="' + key + '" value="' + escape(other.id) + '"' +
         (key === "afterAny" ? ' aria-label="Alternativa ' + escape(other.id) + '"' : "") +
-        (step[key]?.includes(other.id) ? " checked" : "") + '> ' + escape(other.id) + '</label>').join("") :
-        '<small>Adicione outra etapa para criar dependências.</small>') + '</fieldset>';
-    const conditions = (key, title, values) => '<div class="stack"><h3>' + title + '</h3><div class="stack" data-conditions="' + key + '">' +
+        (step[key]?.includes(other.id) ? " checked" : "") + '> ' + escape(other.id) + '</label>').join("") + '</div></fieldset>';
+    const conditions = (key, title, values) => '<div class="node-editor-condition-group"><h3>' + title + '</h3><div class="stack" data-conditions="' + key + '">' +
       values.map(conditionFields).join("") + '</div><button class="button" type="button" data-add-condition="' + key + '"' +
       (key === "when" && values.length ? " hidden" : "") + '>+ Condição</button></div>';
     const selector = step.selector;
     const caseRow = (value, i) => '<div class="builder-case"><label>Valor do caso<input name="case" value="' +
-      escape(value) + '"></label><button class="button" type="button" data-add-branch="' + i +
-      '">+ Etapa</button><button class="button" type="button" data-remove-case="' + i + '">Remover caso</button></div>';
-    const switchEditor = step.type === "SWITCH" ? '<fieldset class="param-container stack"><legend>Ramificações da decisão</legend>' +
+      escape(value) + '"></label><div class="row"><button class="button" type="button" data-add-branch="' + i +
+      '">+ Etapa</button><button class="button node-editor-subtle" type="button" data-remove-case="' + i + '">Remover caso</button></div></div>';
+    const switchEditor = step.type === "SWITCH" ? '<fieldset class="node-editor-fields"><legend>Ramificações da decisão</legend>' +
       '<label>Avaliar<select name="evaluator">' + options([["value-param", "Parâmetro de entrada"], ["javascript", "Expressão JavaScript"]], selector?.evaluator) +
       '</select></label>' + inputField("expression", "Parâmetro ou expressão", selector?.expression, "required") +
       '<div data-cases>' + (selector?.cases || []).map(caseRow).join("") + '</div><div class="row">' +
@@ -478,38 +489,44 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     const decisionSource = (kind, label) => '<label>' + label + '<select name="decision-' + kind + '">' +
       options([["", "Selecione uma etapa"], ...others.filter(other => other.type === kind.toUpperCase()).map(other => [other.id, other.id])],
         decisionJoin[kind] || "") + '</select></label>';
-    const decisionEditor = step.type === "DECISION_JOIN" ? '<fieldset class="param-container stack"><legend>Decisão conjunta</legend>' +
-      decisionSource("agent", "Etapa do agente") + decisionSource("human", "Etapa humana") +
+    const decisionEditor = step.type === "DECISION_JOIN" ? '<fieldset class="node-editor-fields"><legend>Decisão conjunta</legend><div class="node-editor-pair">' +
+      decisionSource("agent", "Etapa do agente") + decisionSource("human", "Etapa humana") + '</div>' +
       '<label>Política<select name="decision-policy">' +
       options([["", "Selecione uma política"], ["require_agreement", "Exigir concordância"], ["human_overrides", "Humano prevalece"],
         ["agent_overrides", "Agente prevalece"]], decisionJoin.policy || "") + '</select></label></fieldset>' : "";
-    const loopEditor = step.type === "DO_WHILE" ? '<fieldset class="param-container stack"><legend>Loop</legend>' +
+    const loopEditor = step.type === "DO_WHILE" ? '<fieldset class="node-editor-fields"><legend>Loop</legend>' +
       '<label>Condição para repetir<textarea name="loop-condition" rows="3">' + escape(step.loop.condition || "") + '</textarea></label>' +
       inputField("loop-limit", "Limite de iterações", step.loop.maxIterations || "", 'type="number" min="1" max="1000" placeholder="100"') +
       button("Editar corpo do loop", "enter-loop") + '</fieldset>' : "";
-    const settings = step.type === "EVENT" ? eventPicker : '<div class="split">' +
-      (typeFields[step.type] || []).map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>';
-    stepRoot.innerHTML = panel("Configurar etapa", '<form class="panel-body stack">' +
-      '<div class="split">' + inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
+    const fields = typeFields[step.type] || [];
+    const settings = step.type === "EVENT" ? eventPicker : fields.length ? '<div class="node-editor-pair">' +
+      fields.map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>' : "";
+    const checks = (key, title) => '<label class="check"><input type="checkbox" name="' + key + '"' +
+      (step[key] ? " checked" : "") + '> ' + title + '</label>';
+    const branches = others.flatMap(other => other.selector ?
+      [...(other.selector.cases || []).map((label, i) => [other.id + ":" + i, other.id + " · " + label]),
+        [other.id + ":-1", other.id + " · Padrão"]] : []);
+    const branchSelect = branches.length ? '<label>Ramo de outra decisão<select data-branch-select>' +
+      options([["", "Selecione uma decisão"], ...branches], "") + '</select></label>' : "";
+    stepRoot.innerHTML = '<section class="panel node-editor" aria-labelledby="node-editor-title">' +
+      '<header class="node-editor-head"><h2 id="node-editor-title">Configurar etapa</h2></header>' +
+      '<form class="node-editor-form"><div class="node-editor-body"><div class="node-editor-pair">' +
+      inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
       '<label>Tipo<select name="type" aria-label="Tipo">' + options(types.map(type => [type, type]), step.type) + '</select></label></div>' +
-      settings + decisionEditor + loopEditor +
-      dependencies("after", "Executar após") + '<details' + (step.afterAny?.length ? " open" : "") + '><summary>Dependências alternativas</summary>' +
-      dependencies("afterAny", "Executar após qualquer uma") + '</details>' +
-      switchEditor + '<details' + (step.when || step.require?.length ? " open" : "") + '><summary>Condições e ramificações</summary>' +
-      '<div class="builder-details stack">' + conditions("when", "Executar quando", step.when ? [step.when] : []) +
-      conditions("require", "Exigir também", step.require || []) +
-      '<label>Ramo de outra decisão<select data-branch-select>' + options([["", "Selecione uma decisão"], ...others.flatMap(other => other.selector ?
-        [...(other.selector.cases || []).map((label, i) => [other.id + ":" + i, other.id + " · " + label]),
-          [other.id + ":-1", other.id + " · Padrão"]] : [])], "") + '</select></label></div></details>' +
-      parameterFields("input", "Entrada da etapa", step.input || {}, escape) +
-      '<div class="split">' + numbers(mainFields, step) + '</div>' +
-      '<label class="check"><input type="checkbox" name="optional"' + (step.optional ? " checked" : "") + '> Etapa opcional</label>' +
-      '<details><summary>Configuração avançada</summary><div class="builder-details stack"><div class="split">' +
-      numbers(commonFields, step) + '</div><label class="check"><input type="checkbox" name="asyncComplete"' +
-      (step.asyncComplete ? " checked" : "") + '> Conclusão assíncrona</label><label class="check"><input type="checkbox" name="mergeOutputs"' +
-      (step.mergeOutputs ? " checked" : "") + '> Combinar saídas</label>' +
-      parameterFields("options", "Campos específicos do tipo", extra, escape) + '</div></details>' +
-      '<div class="row">' + button("Atualizar grafo", "graph") + button("Remover etapa", "remove", "danger") + '</div></form>');
+      settings + decisionEditor + loopEditor + switchEditor + '</div><div class="node-editor-sections">' +
+      section("input", "Entrada da etapa", parameterFields("input", "Entrada da etapa", step.input || {}, escape), true) +
+      section("dependencies", "Dependências", others.length ? dependencies("after", "Executar após") +
+        dependencies("afterAny", "Executar após qualquer uma") : '<small>Adicione outra etapa para criar dependências.</small>',
+        !!(step.after?.length || step.afterAny?.length)) +
+      section("conditions", "Condições e ramificações", conditions("when", "Executar quando", step.when ? [step.when] : []) +
+        conditions("require", "Exigir também", step.require || []) + branchSelect, !!(step.when || step.require?.length)) +
+      section("execution", "Execução e retentativas", '<div class="node-editor-pair">' + numbers(mainFields, step) + '</div>' +
+        checks("optional", "Etapa opcional"), !!(step.retries || step.timeoutSeconds || step.optional)) +
+      section("advanced", "Configuração avançada", '<div class="node-editor-pair">' + numbers(commonFields, step) + '</div>' +
+        '<div class="node-editor-pair">' + checks("asyncComplete", "Conclusão assíncrona") + checks("mergeOutputs", "Combinar saídas") + '</div>' +
+        parameterFields("options", "Campos específicos do tipo", extra, escape)) +
+      '</div><footer class="node-editor-actions">' + button("Remover etapa", "remove", "danger node-editor-subtle") +
+      button("Atualizar grafo", "graph", "primary") + '</footer></form></section>';
     const picker = stepRoot.querySelector("[data-webhook-picker]");
     if (picker) bindWebhookEvents(picker, loadWebhookEvents, escape);
     for (const group of stepRoot.querySelectorAll("[data-dependency-list]")) {
@@ -736,7 +753,11 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         field.select();
       }
       if (action === "add") return addStep();
-      if (action === "graph") render();
+      if (action === "graph") {
+        render();
+        stepRoot.querySelector('[data-action="graph"]').focus({ preventScroll: true });
+        announce("Grafo atualizado.");
+      }
       if (action === "remove") {
         if (steps.length === 1) throw new Error(scopes.length ? "O loop precisa de pelo menos uma etapa." : "O workflow precisa de pelo menos uma etapa.");
         const { id } = steps[index];
