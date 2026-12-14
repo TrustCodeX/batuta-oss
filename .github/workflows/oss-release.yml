@@ -107,7 +107,7 @@ jobs:
           path: |
             images/*.oci.tar
             images/*.digest
-          retention-days: 7
+          retention-days: 1
           compression-level: 0
           if-no-files-found: error
 
@@ -115,6 +115,7 @@ jobs:
         with:
           name: batuta-self-host
           path: bundle/
+          retention-days: 1
           if-no-files-found: error
 
   push-images:
