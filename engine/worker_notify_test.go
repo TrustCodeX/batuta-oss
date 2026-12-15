@@ -38,8 +38,28 @@ func notificationDB(t *testing.T) (*sql.DB, string) {
 	return s.pg.db, u.String()
 }
 
+// Keep the first reservation live even if opening a second DB connection
+// takes longer than the production cooldown. Check the actual deadline
+// before freezing it. Tests explicitly advance retry_at to simulate expiry.
+func freezeInitialReminder(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, err := db.Exec(`CREATE FUNCTION freeze_reminder() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF NEW.retry_at IS DISTINCT FROM now()+interval '25 milliseconds' THEN
+ RAISE EXCEPTION 'unexpected initial reminder deadline';
+ END IF;
+ NEW.retry_at := 'infinity';
+ RETURN NEW;
+ END $$;
+ CREATE TRIGGER freeze_initial BEFORE INSERT ON batuta_worker_reminder
+ FOR EACH ROW EXECUTE FUNCTION freeze_reminder()`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkerReminders(t *testing.T) {
 	db, _ := notificationDB(t)
+	freezeInitialReminder(t, db)
 	exec := func(q string) {
 		t.Helper()
 		if _, err := db.Exec(q); err != nil {
@@ -79,6 +99,7 @@ func TestWorkerReminders(t *testing.T) {
 
 func TestNotificationReplicaReservation(t *testing.T) {
 	db, _ := notificationDB(t)
+	freezeInitialReminder(t, db)
 	if _, err := db.Exec("INSERT INTO batuta_worker_queue VALUES ('x','r','ref','stock','','WORKER',now(),1)"); err != nil {
 		t.Fatal(err)
 	}
