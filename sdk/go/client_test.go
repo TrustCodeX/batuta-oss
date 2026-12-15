@@ -151,7 +151,7 @@ func TestWakeupClaim(t *testing.T) {
 	for _, status := range []int{200, 204, 503} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var m map[string]any
-			if json.NewDecoder(r.Body).Decode(&m) != nil || m["waitMs"] != float64(0) {
+			if json.NewDecoder(r.Body).Decode(&m) != nil || m["waitMs"] != float64(0) || m["notified"] != true {
 				t.Error("expected immediate claim")
 			}
 			w.WriteHeader(status)

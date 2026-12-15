@@ -730,10 +730,11 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	var data struct {
-		Worker string `json:"workerId"`
-		Domain string `json:"domain"`
-		Count  int    `json:"count"`
-		Wait   int    `json:"waitMs"`
+		Worker   string `json:"workerId"`
+		Domain   string `json:"domain"`
+		Count    int    `json:"count"`
+		Wait     int    `json:"waitMs"`
+		Notified bool   `json:"notified"`
 	}
 	if err := decode(w, r, &data); err != nil {
 		return err
@@ -745,7 +746,16 @@ func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	if data.Wait < 0 || data.Wait > 10000 {
 		return problem(400, "waitMs fora do intervalo de 0 a 10000")
 	}
-	claims, err := a.waitForClaims(r.Context(), r.PathValue("queue"), data.Domain, data.Worker, data.Count, false, time.Duration(data.Wait)*time.Millisecond)
+	ctx := r.Context()
+	if data.Notified {
+		if data.Wait != 0 || batch {
+			return problem(400, "uma notificação exige reserva individual sem espera")
+		}
+		actor := principalIn(ctx)
+		actor.Worker.notified = true
+		ctx = context.WithValue(ctx, principalContextKey{}, actor)
+	}
+	claims, err := a.waitForClaims(ctx, r.PathValue("queue"), data.Domain, data.Worker, data.Count, false, time.Duration(data.Wait)*time.Millisecond)
 	if err != nil {
 		return err
 	}

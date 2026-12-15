@@ -91,3 +91,37 @@ func TestWorkerJetStream(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNotifiedPollExcludesAgents(t *testing.T) {
+	for _, backend := range []string{"file", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			s, err := openStore("")
+			if backend == "postgres" {
+				_, dsn := notificationDB(t)
+				s, err = openPostgres(dsn, "")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.close()
+			h := (&api{s, testAdmin, testWorker}).router()
+			token := parse[issuedWorkerCredential](t, call(t, h, "POST", "/api/worker-credentials", testAdmin, `{"name":"stock-review","grants":[{"queue":"stock"}],"expiresInDays":7}`, 201)).Token
+			call(t, h, "PUT", "/api/workflows/mixed/1", testAdmin, `{"steps":[{"id":"review","type":"AGENT","queue":"stock","priority":9},{"id":"work","type":"WORKER","queue":"stock"}]}`, 201)
+			call(t, h, "POST", "/api/workflows/mixed/1/start", testAdmin, `{}`, 201)
+			const path = "/api/worker/poll/stock"
+			const hint = `{"workerId":"test","notified":true}`
+			call(t, h, "POST", path+"/batch", token, hint, 400)
+			call(t, h, "POST", path, token, `{"workerId":"test","notified":true,"waitMs":1}`, 400)
+			call(t, h, "POST", "/api/worker/poll/private", token, hint, 403)
+			claim := parse[Claim](t, call(t, h, "POST", path, token, hint, 200))
+			if claim.Task.Type != "WORKER" {
+				t.Fatal("hint claimed agent")
+			}
+			call(t, h, "POST", path, token, hint, 204)
+			agent := parse[Claim](t, call(t, h, "POST", path, token, `{"workerId":"test"}`, 200))
+			if agent.Task.Type != "AGENT" {
+				t.Fatal("missing agent")
+			}
+		})
+	}
+}

@@ -112,9 +112,15 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 }
 
 func (c *Client) Poll(ctx context.Context, queue, domain, workerID string, wait time.Duration) (*Claim, error) {
+	return c.poll(ctx, queue, domain, workerID, wait, false)
+}
+func (c *Client) poll(ctx context.Context, queue, domain, workerID string, wait time.Duration, notified bool) (*Claim, error) {
 	var claim *Claim
-	err := c.request(ctx, http.MethodPost, "/api/worker/poll/"+url.PathEscape(queue),
-		Object{"workerId": workerID, "domain": domain, "waitMs": wait.Milliseconds()}, &claim, nil)
+	body := Object{"workerId": workerID, "domain": domain, "waitMs": wait.Milliseconds()}
+	if notified {
+		body["notified"] = true
+	}
+	err := c.request(ctx, http.MethodPost, "/api/worker/poll/"+url.PathEscape(queue), body, &claim, nil)
 	return claim, err
 }
 

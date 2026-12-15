@@ -21,7 +21,7 @@ func wakeRoutes(raw string) ([]wakeRoute, error) {
 	seen := map[string]bool{}
 	for _, entry := range strings.Split(raw, ",") {
 		queue, domain, hasDomain := strings.Cut(strings.TrimSpace(entry), "@")
-		if !wakeToken.MatchString(queue) || hasDomain && !wakeToken.MatchString(domain) || seen[queueKey(queue, domain)] || len(routes) >= 32 {
+		if !validName.MatchString(queue) || hasDomain && !validName.MatchString(domain) || seen[queueKey(queue, domain)] || len(routes) >= 32 {
 			return nil, errors.New("invalid or repeated worker queue (expected queue or queue@domain, max 32)")
 		}
 		seen[queueKey(queue, domain)] = true

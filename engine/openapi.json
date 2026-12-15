@@ -11473,6 +11473,11 @@
           "count": {
             "type": "integer"
           },
+          "notified": {
+            "type": "boolean",
+            "default": false,
+            "description": "Reserva individual após um aviso de fila. Exige waitMs zero e restringe a seleção a WORKER, mesmo com credencial dedicada. Não se aplica ao polling em lote."
+          },
           "waitMs": {
             "type": "integer",
             "minimum": 0,

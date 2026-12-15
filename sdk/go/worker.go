@@ -194,7 +194,7 @@ func (c *Client) nextClaim(ctx context.Context, cfg WorkerConfig) (*Claim, error
 	if settle == nil {
 		return nil, errors.New("missing notification callback")
 	}
-	claim, err := c.Poll(ctx, cfg.Queue, cfg.Domain, cfg.WorkerID, 0)
+	claim, err := c.poll(ctx, cfg.Queue, cfg.Domain, cfg.WorkerID, 0, true)
 	// A lost broker ACK must never discard an already acquired lease.
 	cfg.report(settle(err == nil))
 	return claim, err
