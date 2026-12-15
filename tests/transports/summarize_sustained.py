@@ -3,20 +3,21 @@
 from pathlib import Path
 from statistics import mean
 import json
+import argparse
 
 
 def read(folder, name):
     return [json.loads(line) for line in (folder / (name + ".jsonl")).read_text().splitlines()]
 
 
-def summarize(folder):
+def summarize(folder, seed=20001):
     history = read(folder, "sustained")
     samples = [r for r in read(folder, "stats") if 0 <= r["t"] < 120]
     faults = read(folder, "faults")
     assert [(r["target"], r["action"], r["code"]) for r in faults] == [
         (name, op, 0) for name in ["broker", "batuta-bench-a", "batuta-bench-b"] for op in ["kill", "start"]
     ]
-    assert history[0]["seed"]["audit"] == 5000 and history[0]["seed"]["runs"] == 20001
+    assert history[0]["seed"]["audit"] == 5000 and history[0]["seed"]["runs"] == seed
     phases = [r for r in history if r.get("phase") in ("steady", "broker", "replica-a", "replica-b", "tail")]
     assert sum(p["seconds"] for p in phases) == 120
     total = next(r for r in history if r.get("phase") == "total")
@@ -32,7 +33,20 @@ def summarize(folder):
 
     api = cpu("batuta-bench-a") + cpu("batuta-bench-b")
     pg = cpu("batuta-celery-pg")
+    extra = {}
+    if seed == 100001:
+        assert history[1]["inflight"] == int(folder.name)
+        assert len([r for r in history if "t" in r]) == 24
+        assert all(r["active_workers"] == 100 for r in history if "t" in r)
+        extra = {
+            "Start acknowledgments at 120 s": last["accepted"],
+            "Last completion acknowledgment (s)": end["last_completion_seconds"],
+            "Empty claims": total["http"].get("poll_204", 0),
+            "Before faults, dispatch p95 (ms)": phases[0]["dispatch"]["p95"],
+            "Transport or HTTP errors in first 120 s": attempts - successes,
+        }
     return {
+        **extra,
         "Completion acknowledgments at 120 s": last["done"],
         "Client HTTP attempts/s (first 120 s)": round(attempts / 120, 1),
         "Successful HTTP responses/s (first 120 s)": round(successes / 120, 1),
@@ -61,7 +75,11 @@ def summarize(folder):
 
 
 if __name__ == "__main__":
-    a, b = [summarize(Path(__file__).parent / "sustained" / n) for n in ("64", "8")]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--history", type=int, choices=(20000, 100000), default=20000)
+    args = parser.parse_args()
+    folder = "sustained" if args.history == 20000 else "sustained-100k"
+    a, b = [summarize(Path(__file__).parent / folder / n, args.history + 1) for n in ("64", "8")]
     print("| Measure | 64 in flight | 8 in flight |")
     print("|---|---:|---:|")
     for k in a:

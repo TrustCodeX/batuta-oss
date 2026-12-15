@@ -50,6 +50,8 @@ The previous active snapshot included all audit records. A revision change could
 
 ## Sustained JetStream with fault injection
 
+The current generator uses 100,000 historical runs and keyed retries. See [the new measurements](#jetstream-with-100000-historical-runs). To reproduce the original 20,000-run experiment below, use commit 09f3aec for the harness and engine.
+
 Use the candidate build and runner above. The host also needs Python 3. Run sequentially with a separate output directory per test. The harness creates disposable containers on a dedicated internal Docker network. Only use the run.sh entry point. The fault controller kills and restarts the named containers created by that run.
 
 ```bash
@@ -108,3 +110,53 @@ Rebuild the table with `python3 tests/transports/summarize_sustained.py`. [Raw 6
 Both clients reconnected once after the broker crash. All persisted tasks completed. Some starts failed before persistence and others committed without a response. The latter include potential cancellations at the producer deadline (start_None). Check run identity before retrying an ambiguous request. Neither configuration sustained the offered rate. Reducing admission lowered observed dispatch latency but left a large producer backlog. One trial per configuration does not isolate causality.
 
 During the runs, a separate read-only EXPLAIN ANALYZE on the active execution query found sequential scans for 39 and 4 active runs. In each same-snapshot comparison, discouraging sequential scans locally changed execution time from 11.298 to 2.260 ms and 9.335 to 0.267 ms respectively. These are diagnostic samples, not a benchmark of an engine change. The settings were rolled back immediately. Investigate planner estimates and revision lock hold time before release.
+
+## JetStream with 100000 historical runs
+
+Use the candidate engine and harness from 1286bc9 and the loop under [fault injection](#sustained-jetstream-with-fault-injection). Rebuild the table with `python3 tests/transports/summarize_sustained.py --history 100000`. [64 in flight](sustained-100k/64/) and [8 in flight](sustained-100k/8/) contain the six Docker fault events, container resource samples and client/SQL measurements.
+
+The generator still schedules 18,000 single-step workflows at 150/s for two minutes, with 100 pull consumers. SIGKILL and restart the broker, A, then B at 30, 55 and 80 seconds, each with five seconds offline. CPU limits and the five-second observation tail are unchanged. Each database starts with 100,000 synthetic completed runs plus warmup and a full 5,000-entry audit log. Seeding occurs after schema installation. This does not measure initial upgrade time.
+
+Each logical start now uses a stable Idempotency-Key and identical input across up to four HTTP attempts on alternating replicas after transport failures or 5xx responses. Completion retries keep the same lease and result. An ambiguous poll can strand a lease until expiry. Worker effects are simulated. Successful recovery requires client behavior as well as engine support. The original test used unkeyed starts, so differences cannot be ascribed solely to engine changes.
+
+The active projection is maintained by triggers. Independent WORKER-only runs take a shared revision lock and lock their own run for settlement. A short revision update still serializes commits. The old revision_locks metric counts only SELECT FOR UPDATE, excluding KEY SHARE and UPDATE. A zero there does not imply zero contention. Other workflow types and admission-controlled starts retain the scheduler path. A reminder is eligible after 25 ms and subsequent reminders after 15 s. A failed publication releases only the affected reservation.
+
+| Measure | 64 in flight | 8 in flight |
+|---|---:|---:|
+| Start acknowledgments at 120 s | 18000 | 18000 |
+| Last completion acknowledgment (s) | 120.029 | 120.131 |
+| Empty claims | 2641 | 39 |
+| Before faults, dispatch p95 (ms) | 4.3 | 4.678 |
+| Transport or HTTP errors in first 120 s | 2184 | 2380 |
+| Completion acknowledgments at 120 s | 17999 | 17998 |
+| Client HTTP attempts/s (first 120 s) | 490.2 | 470.1 |
+| Successful HTTP responses/s (first 120 s) | 472.0 | 450.3 |
+| SQL calls/s (first 120 s) | 4167.0 | 4078.9 |
+| Engine CPU cores, mean (first 120 s) | 0.2 | 0.19 |
+| PostgreSQL CPU cores, mean (first 120 s) | 0.557 | 0.417 |
+| Time including drain (s) | 125.234 | 125.241 |
+| Dispatch p95 (ms) | 187.066 | 22.714 |
+| Scheduled to receipt p95 (s) | 4.34 | 2.726 |
+| Ready to receipt p95 (ms) | 171.627 | 22.186 |
+| start HTTP p95 (ms) | 30.991 | 3.705 |
+| poll HTTP p95 (ms) | 276.091 | 3.281 |
+| complete HTTP p95 (ms) | 29.202 | 2.918 |
+| Never submitted | 0 | 0 |
+| Submitted logical IDs | 18000 | 18000 |
+| Submitted without a persisted run | 0 | 0 |
+| Acknowledged starts | 18000 | 18000 |
+| Persisted without acknowledgment | 0 | 0 |
+| Persisted runs | 18000 | 18000 |
+| Completed IDs | 18000 | 18000 |
+| Acknowledged but unfinished or missing | 0 | 0 |
+| Duplicate runs | 0 | 0 |
+| Extra deliveries | 0 | 0 |
+| Extra simulated effects | 0 | 0 |
+| Extra task attempts | 0 | 0 |
+| Queued at snapshot | 0 | 0 |
+
+Both runs accepted the offered load and cleared the backlog after the broker returned. Neither maintained 150 completions every second. The last acknowledgments arrived 29 and 131 ms past the two-minute window. The extra five seconds in the drain measurement include observation time. Each client disconnected and reconnected once. Transient request failures were recovered in this test.
+
+With 8 outstanding workflows, the producer kept more work locally during the outage. Even including that wait, p95 was lower in this pair of samples. Early reminders can produce redundant polls, especially with 64 outstanding workflows. Compare empty claims as well as latency before tuning. One sample per limit and simulated effects cannot establish exactly-once delivery in external systems.
+
+The [64-slot query plan](sustained-100k/64/plans.txt) scanned four rows in the active projection and took 1.701 ms overall. This is one diagnostic snapshot. Monitor dead tuples and vacuum behavior on longer runs.

@@ -32,7 +32,7 @@ Initial scope is ordinary WORKER tasks. AGENT and other specialized clients keep
 
 - Run `python3 tests/jetstream-recovery.py` with Docker and Go. This isolates two engines, a paused broker, Go SDK consumer, abandoned lease, stale claim, cross-replica heartbeat/log/completion and HTTP rollback.
 - [Operations, staged changelog and integration guide in EN and PT](worker-notifications.md). The console and Prometheus expose replica-local counters. Keep the public release portal on its published version until release.
-- Post-commit queue watches trigger local scans. Remote commits and timers reconcile every second. Each route reserves up to 32 hints at once. The first reminder is eligible after 500 ms, subsequent ones after 15 s. The first run exposed a tail near the original 15 s cooldown.
+- Post-commit queue watches trigger local scans. Remote commits and timers reconcile every second. Each route reserves up to 32 hints at once. The first reminder is eligible after 25 ms, subsequent ones after 15 s. The first run exposed a tail near the original 15 s cooldown.
 
 - [x] Mixed versions using `BATUTA_TEST_PREVIOUS_ENGINE` pointing at a locally built 3022126 engine. A workflow written by the old replica completed through the new SDK. The previous HTTP worker path claimed a new run and settled through the new engine.
 - [x] [Pilot, reproducible harness and raw measurements](../tests/transports/README.md). 100 slots, 25 s idle, 300 submissions, one trial per mode.
@@ -40,4 +40,5 @@ Initial scope is ordinary WORKER tasks. AGENT and other specialized clients keep
 - [x] Reproduced dispatch degradation across consecutive JetStream bursts with retained history. Separated historical audit and worker presence from the execution path. See [measurements and intermediate runs](../tests/transports/README.md#jetstream--three-consecutive-bursts-with-retained-history).
 - [ ] Before rollout, measure index creation on a production-sized copy, including the startup transaction timeout and write blocking. Repeat under sustained load with audit retention at capacity.
 - [x] [Sustained JetStream, full audit retention, broker crash and sequential replica crashes](../tests/transports/README.md#sustained-jetstream-with-fault-injection). All persisted tasks completed without duplicate simulated effects. Both admission limits failed to keep up with 150 starts/s. Requests without acknowledgment require reconciliation.
-- [ ] Profile sequential scans of the active projection and revision lock contention under sustained load. Verify safe retry of ambiguous submissions and rerun the same fault schedule before release.
+- [x] Profile the active scan, narrow the revision lock and repeat the fault schedule with keyed retries. See [100,000 historical runs](../tests/transports/README.md#jetstream-with-100000-historical-runs).
+- [ ] Measure upgrade time on an existing database and test longer outages, lease expiry and real downstream idempotency before release.
