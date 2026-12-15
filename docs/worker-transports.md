@@ -33,3 +33,7 @@ Initial scope is ordinary WORKER tasks. AGENT and other specialized clients keep
 - Run `python3 tests/jetstream-recovery.py` with Docker and Go. This isolates two engines, a paused broker, Go SDK consumer, abandoned lease, stale claim, cross-replica heartbeat/log/completion and HTTP rollback.
 - [Operations, staged changelog and integration guide in EN and PT](worker-notifications.md). The console and Prometheus expose replica-local counters. Keep the public release portal on its published version until release.
 - Post-commit queue watches trigger local scans. Remote commits and timers reconcile every second. Each route reserves up to 32 hints at once. The first reminder is eligible after 500 ms, subsequent ones after 15 s. The first run exposed a tail near the original 15 s cooldown.
+
+- [x] Mixed versions using `BATUTA_TEST_PREVIOUS_ENGINE` pointing at a locally built 3022126 engine. A workflow written by the old replica completed through the new SDK. The previous HTTP worker path claimed a new run and settled through the new engine.
+- [x] [Pilot, reproducible harness and raw measurements](../tests/transports/README.md). 100 slots, 25 s idle, 300 submissions, one trial per mode.
+- [ ] Resume with repeated runs, broker and engine interruption during bursts, explicit reconnect counters, container CPU, memory and connection samples. Check for throughput collapse from revision locking. Keep RabbitMQ and Kafka adapters separate until the JetStream results have been reviewed.
