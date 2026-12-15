@@ -36,8 +36,11 @@ func (a *api) queueOverview(w http.ResponseWriter, r *http.Request) error {
 	}
 	return a.show(w, func(s *State) any {
 		counts, known := queueDetails(s)[queueKey(queue, domain)]
-		if !known {
+		if _, configured := a.store.transportDefaults[queueKey(queue, domain)]; !known && !configured {
 			return nil
+		}
+		if counts == nil {
+			counts = map[string]int{"queued": 0, "running": 0, "delayed": 0}
 		}
 		now := time.Now().UTC()
 		workers := []Worker{}
@@ -59,7 +62,7 @@ func (a *api) queueOverview(w http.ResponseWriter, r *http.Request) error {
 		})
 		result := Object{"queue": queue, "domain": domain, "counts": counts, "totalWorkers": len(workers), "activeWorkers": active,
 			"workers": workers[:min(100, len(workers))]}
-		if stats := a.store.notifications[queueKey(queue, domain)]; stats != nil {
+		if stats := a.store.notificationSnapshot()[queueKey(queue, domain)]; stats != nil {
 			result["jetstream"] = stats.snapshot()
 		}
 		if pause, ok := s.PausedQueues[queueKey(queue, domain)]; ok {

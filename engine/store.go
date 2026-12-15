@@ -26,6 +26,7 @@ type State struct {
 	Schedules            map[string]Schedule                `json:"schedules"`
 	Schemas              map[string]map[int]SchemaSpec      `json:"schemas"`
 	RunOperationReceipts map[string]replayReceipt           `json:"runOperationReceipts,omitempty"`
+	QueueTransports      map[string]queueTransport          `json:"queueTransports,omitempty"`
 	PausedQueues         map[string]queuePause              `json:"pausedQueues,omitempty"`
 	Dispatches           map[string][]time.Time             `json:"dispatches,omitempty"`
 	Conductor            map[string]map[int]json.RawMessage `json:"conductor"`
@@ -41,7 +42,10 @@ type State struct {
 }
 
 type Store struct {
-	notifications            map[string]*notificationStats // initialized once before serving HTTP
+	notificationMu           sync.RWMutex
+	notifications            map[string]*notificationStats
+	transportDefaults        map[string]queueTransport
+	appliedTransports        map[string]queueTransport
 	watchMu                  sync.Mutex
 	queueWatches             map[string]*queueWatch
 	watchSignal              chan struct{}

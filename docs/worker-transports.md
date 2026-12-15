@@ -6,6 +6,12 @@ Resume here after each change. Check off only verified outcomes, append commands
 
 HTTP remains the default. Opt in per queue and domain without modifying workflows. PostgreSQL owns readiness, priority, pauses, rate limits, identity, retries and leases. A message is a wake-up hint, never a credential or a grant. One hint invites one authenticated nonblocking claim on that queue. The scheduler chooses the best eligible task, which can differ from the one that caused the hint. Acknowledge stale hints and successful reservations, retry transient errors. Heartbeat, logs and completion continue through the existing API. Consumers must tolerate redelivery and make external effects idempotent.
 
+## Live configuration
+
+- [x] Admin route editor, read-only JetStream lookup, shared overrides, conflict detection and audit. [Setup and tests](worker-notifications.md).
+- [x] Two PostgreSQL replicas apply the selection without restarting and preserve outstanding leases. The browser smoke test covers mobile, desktop, reload and rollback.
+- [ ] Include the editor and broker permissions in the bilingual portal when the feature ships.
+
 ## Milestones in order
 
 - [x] 1. PostgreSQL outbox and transport boundary. Reuse the transactionally maintained ready projection as the pending set. Track delivery separately, bound retries, recover after crash, coordinate replicas. Verify rollback, delays, cancellation and disabled mode.

@@ -71,7 +71,7 @@ func dispatchHints(ctx context.Context, s *Store, routes []wakeRoute, publish wa
 			key := queueKey(route.queue, route.domain)
 			watch := s.watchQueue(key)
 			defer s.releaseQueueWatch(key, watch)
-			stats := s.notifications[key]
+			stats := s.notificationSnapshot()[key]
 			for ctx.Err() == nil {
 				// Subscribe before inspecting the projection so a concurrent commit
 				// cannot get lost between the scan and the wait.

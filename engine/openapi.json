@@ -9694,6 +9694,325 @@
         ]
       }
     },
+    "/api/queues/{queue}/transport": {
+      "get": {
+        "operationId": "getQueueTransport",
+        "summary": "Consulta o transporte da fila e os perfis disponíveis para o administrador",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "http",
+                            "jetstream"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string"
+                        },
+                        "stream": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "description": "Copie a revisão atual ao substituir ou remover uma configuração."
+                        }
+                      },
+                      "required": [
+                        "mode"
+                      ]
+                    },
+                    "profiles": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "postgres": {
+                      "type": "boolean"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "applied": {
+                      "type": "boolean",
+                      "description": "Configuração aplicada pelo motor consultado. Não mede a conexão ao broker."
+                    },
+                    "override": {
+                      "type": "boolean"
+                    },
+                    "default": {
+                      "type": "string",
+                      "description": "Stream padrão ou vazio para HTTP."
+                    }
+                  },
+                  "required": [
+                    "current",
+                    "profiles",
+                    "postgres",
+                    "subject",
+                    "applied",
+                    "override",
+                    "default"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Fila, domínio ou configuração inválida"
+          },
+          "401": {
+            "description": "Autenticação necessária"
+          },
+          "403": {
+            "description": "Requer administrador"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setQueueTransport",
+        "summary": "Salva o transporte por fila e domínio sem reiniciar o motor",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "http",
+                      "jetstream",
+                      "default"
+                    ],
+                    "description": "jetstream exige profile e stream. default remove a configuração local."
+                  },
+                  "profile": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "description": "Copie a revisão atual ao substituir ou remover uma configuração."
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Fila, domínio ou configuração inválida"
+          },
+          "401": {
+            "description": "Autenticação necessária"
+          },
+          "403": {
+            "description": "Requer administrador"
+          },
+          "409": {
+            "description": "Requer PostgreSQL, revisão atual e limites disponíveis"
+          },
+          "422": {
+            "description": "Conexão ou associação do stream inválida"
+          }
+        }
+      }
+    },
+    "/api/queues/{queue}/transport/test": {
+      "post": {
+        "operationId": "testQueueTransport",
+        "summary": "Consulta o assunto no JetStream e detecta o stream quando omitido, sem publicar nem salvar",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "jetstream"
+                    ]
+                  },
+                  "profile": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "profile"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "stream": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "stream"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Fila, domínio ou configuração inválida"
+          },
+          "401": {
+            "description": "Autenticação necessária"
+          },
+          "403": {
+            "description": "Requer administrador"
+          },
+          "409": {
+            "description": "Requer PostgreSQL, revisão atual e limites disponíveis"
+          },
+          "422": {
+            "description": "Conexão ou associação do stream inválida"
+          }
+        }
+      }
+    },
     "/api/queues/{queue}/pause": {
       "put": {
         "operationId": "setWorkerQueuePause",

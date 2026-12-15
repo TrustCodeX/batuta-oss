@@ -246,6 +246,9 @@ func queueDetails(s *State) map[string]map[string]int {
 	for name := range s.TaskDefinitions {
 		lookup(name)
 	}
+	for name := range s.QueueTransports {
+		lookup(name)
+	}
 	for name := range s.PausedQueues {
 		lookup(name)["paused"] = 1
 	}
