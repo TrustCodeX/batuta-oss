@@ -72,3 +72,42 @@ func TestWorkerReminders(t *testing.T) {
 		t.Fatalf("orphan reminders: %d %v", n, err)
 	}
 }
+
+func TestNotificationReplicaReservation(t *testing.T) {
+	db, _ := notificationDB(t)
+	if _, err := db.Exec("INSERT INTO batuta_worker_queue VALUES ('x','r','ref','stock','','WORKER',now(),1)"); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan int, 2)
+	for range 2 {
+		go func() {
+			n, err := reserveHints(context.Background(), db, wakeRoute{queue: "stock"})
+			if err != nil {
+				t.Error(err)
+			}
+			results <- n
+		}()
+	}
+	if total := <-results + <-results; total != 1 {
+		t.Fatalf("reserved %d hints", total)
+	}
+}
+
+func TestNotificationDisabled(t *testing.T) {
+	for _, name := range []string{"URL", "STREAM", "QUEUES", "CREDS"} {
+		t.Setenv("BATUTA_WORKER_NATS_"+name, "")
+	}
+	done, err := startWorkerNotifications(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("notification loop active without configuration")
+	}
+	t.Setenv("BATUTA_WORKER_NATS_QUEUES", "stock")
+	if _, err := startWorkerNotifications(context.Background(), nil); err == nil {
+		t.Fatal("expected configuration error")
+	}
+}

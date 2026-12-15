@@ -63,7 +63,6 @@ func dispatchHints(ctx context.Context, db *sql.DB, routes []wakeRoute, publish 
 				}
 				log.Printf("worker notification failed, retrying: %v", err)
 				delay = 2 * time.Second
-				break
 			}
 		}
 	}

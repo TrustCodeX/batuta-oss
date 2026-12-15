@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -38,7 +41,7 @@ func startWorkerNotifications(ctx context.Context, s *Store) (<-chan struct{}, e
 		close(done)
 		return done, nil
 	}
-	if s.pg == nil || target == "" || !wakeToken.MatchString(stream) {
+	if s == nil || s.pg == nil || target == "" || !wakeToken.MatchString(stream) {
 		return nil, errors.New("worker notifications require PostgreSQL, BATUTA_WORKER_NATS_URL, BATUTA_WORKER_NATS_STREAM and BATUTA_WORKER_NATS_QUEUES")
 	}
 	routes, err := wakeRoutes(raw)
@@ -49,18 +52,34 @@ func startWorkerNotifications(ctx context.Context, s *Store) (<-chan struct{}, e
 	if creds != "" {
 		opts = append(opts, nats.UserCredentials(creds))
 	}
-	nc, err := nats.Connect(target, opts...)
-	if err != nil {
-		return nil, errors.New("worker NATS connection failed")
-	}
-	js, err := jetstream.New(nc)
-	if err != nil {
-		nc.Close()
-		return nil, err
+	for _, endpoint := range strings.Split(target, ",") {
+		u, err := url.Parse(strings.TrimSpace(endpoint))
+		if err != nil || u.Hostname() == "" || (u.Scheme != "nats" && u.Scheme != "tls") {
+			return nil, errors.New("invalid worker NATS URL")
+		}
 	}
 	go func() {
 		defer close(done)
+		var nc *nats.Conn
+		for {
+			conn, err := nats.Connect(target, opts...)
+			if err == nil {
+				nc = conn
+				break
+			}
+			log.Print("worker NATS connection failed, retrying")
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
+		}
 		defer nc.Close()
+		js, err := jetstream.New(nc)
+		if err != nil {
+			log.Print("worker JetStream initialization failed")
+			return
+		}
 		dispatchHints(ctx, s.pg.db, routes, func(ctx context.Context, subject string) error {
 			_, err := js.Publish(ctx, subject, []byte("ready"), jetstream.WithExpectStream(stream))
 			return err

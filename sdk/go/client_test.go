@@ -146,3 +146,37 @@ func TestExecutionGraphWaitAndSignal(t *testing.T) {
 		t.Fatalf("%+v %v", signal, err)
 	}
 }
+
+func TestWakeupClaim(t *testing.T) {
+	for _, status := range []int{200, 204, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var m map[string]any
+			if json.NewDecoder(r.Body).Decode(&m) != nil || m["waitMs"] != float64(0) {
+				t.Error("expected immediate claim")
+			}
+			w.WriteHeader(status)
+			if status == 200 {
+				w.Write([]byte(`{"task":{"id":"reserved"}}`))
+			}
+		}))
+		c, err := New(srv.URL, "example", srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		settled, reported := false, false
+		config := WorkerConfig{Queue: "stock", WorkerID: "test", OnError: func(error) { reported = true }, WaitForWork: func(context.Context) (func(bool) error, error) {
+			return func(ack bool) error {
+				settled = true
+				if ack != (status < 300) {
+					t.Error("wrong disposition")
+				}
+				return errors.New("lost broker ack")
+			}, nil
+		}}
+		claim, err := c.nextClaim(context.Background(), config)
+		srv.Close()
+		if !settled || !reported || (err != nil) != (status >= 300) || (claim != nil) != (status == 200) {
+			t.Fatal(status, claim, err)
+		}
+	}
+}

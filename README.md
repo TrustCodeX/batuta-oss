@@ -4,6 +4,8 @@ Motor de workflows e decisões de negócio. O motor é escrito em Go e o console
 
 Veja a [documentação em português](https://oss.trustcode.me/pt/batuta/) e [em inglês](https://oss.trustcode.me/en/batuta/). Para instalar as imagens oficiais, use o [pacote Docker Compose da v0.26.6](https://oss.trustcode.me/downloads/batuta-self-host-v0.26.6.tar.gz). O guia abaixo compila o código localmente.
 
+Acompanhe o [plano de transportes para workers](docs/worker-transports.md) e o [exemplo experimental com JetStream](examples/jetstream/).
+
 ## Início rápido
 
 ```sh
