@@ -30,3 +30,20 @@ Each run warmed up with 20 jobs and then measured 25 seconds idle and 300 submis
 Dispatch starts immediately before submission and ends at receipt of the claim or entry into the Celery handler. It includes producer backlog. For JetStream the internal ready-to-receipt p95 was 42.5 ms. PostgreSQL calls are deltas from pg_stat_statements for the application role, including scheduler work. Cumulative SQL time includes waits and is not CPU usage.
 
 These are smoke measurements, not sustained throughput or a release guarantee. The first JetStream pass took 18.637 s to drain with a 16.546 s p99. The follow-up completed faster but one trial cannot isolate causality. Repeat with resource sampling, connection telemetry, reversed run order and injected failures before using the results to size infrastructure.
+
+## JetStream · three consecutive bursts with retained history
+
+Build the candidate as above. Run `TRIALS=3 bash tests/transports/run.sh "$out" jetstream` for each revision in a fresh output directory. Use fa3b3f4 as the **before** engine. Keep the database, broker and consumers alive across all three bursts within a series. No changes to the generator, hint cooldown or CPU limits. Each burst follows 25 seconds idle and adds 300 single-step workflows at 150/s. The admin token records one audit entry per start. Results for clients with different audit behavior can differ.
+
+The previous active snapshot included all audit records. A revision change could load them again while holding the revision lock, and state comparison serialized them even on a completion without a new audit entry. The scheduler now excludes historical audit records, reads them separately for the audit endpoint and trims old entries transactionally on append. The active query separates live runs, terminal children of live parents and other scheduling data for partial indexes. Starts without idempotency keys and worker settlements omit worker presence from the query and JSON diff. Worker credentials stay in scope. Reads and fallback polls restore presence even when the revision number is unchanged. The lease protocol and broker payload are unchanged.
+
+[Raw samples](consecutive/) include the intermediate experiments in order: audit-only, active-indexes, audit-index, presence-copy (an abandoned in-memory optimization), then the final query projection. These are local runs on a shared Docker host. Intermediate runs varied substantially and some overlapped other test setup. Do not attribute individual timing differences to a specific index. Revision lock time is cumulative SQL statement time across both replicas, including waits. Empty claims count HTTP 204 polls. The generator detects duplicate completions and unhandled errors, not transparent reconnects.
+
+| Engine | Burst | Dispatch p95 (ms) | Ready to receive p95 (ms) | Empty polls | SQL calls | Revision lock SQL (ms) | Drain (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| before | 1 | 913.577 | 48.37 | 1 | 7027 | 3078.56 | 3.709 |
+| before | 2 | 6777.465 | 2503.837 | 128 | 7206 | 10739.61 | 10.683 |
+| before | 3 | 8240.654 | 3306.573 | 139 | 7324 | 12414.31 | 12.352 |
+| after | 1 | 11.816 | 10.86 | 1 | 7271 | 54.17 | 3.041 |
+| after | 2 | 4.638 | 3.618 | 0 | 7152 | 57.65 | 2.049 |
+| after | 3 | 4.936 | 3.878 | 0 | 7155 | 75.33 | 2.05 |

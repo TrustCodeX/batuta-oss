@@ -509,7 +509,7 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 
 	var run *Run
 	var status = 201
-	update := a.store.updateActive
+	update := a.store.updateExecution
 	if key != "" {
 		update = a.store.update
 	}
@@ -867,7 +867,7 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 		s.advance(run, now)
 		return nil
 	}
-	err := a.store.updateActive(handle)
+	err := a.store.updateExecution(handle)
 	if a.store.pg != nil && errors.Is(err, cachedMiss) {
 		err = a.store.update(handle)
 	}
