@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestWakeRoutes(t *testing.T) {
+	for _, raw := range []string{"", "unsafe.*", "stock@", "stock,stock", "q@x@y", "a.b", ">"} {
+		if _, err := wakeRoutes(raw); err == nil {
+			t.Fatal(raw)
+		}
+	}
+	r, err := wakeRoutes("stock,stock@west")
+	if err != nil || r[0].subject != "batuta.work.stock" || r[1].subject != "batuta.work.stock.west" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestWorkerJetStream(t *testing.T) {
+	target := os.Getenv("BATUTA_TEST_NATS_URL")
+	if target == "" {
+		t.Skip("BATUTA_TEST_NATS_URL not set")
+	}
+	db, dsn := notificationDB(t)
+	s, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	nc, err := nats.Connect(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	name := "test" + newID()[:10]
+	subject := "batuta.work." + name + ".west"
+	stream, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: name, Subjects: []string{subject}, Storage: jetstream.MemoryStorage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer js.DeleteStream(context.Background(), name)
+	consumer, err := stream.CreateConsumer(ctx, jetstream.ConsumerConfig{Durable: "worker", FilterSubject: subject, AckPolicy: jetstream.AckExplicitPolicy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BATUTA_WORKER_NATS_URL", target)
+	t.Setenv("BATUTA_WORKER_NATS_QUEUES", name+"@west")
+	t.Setenv("BATUTA_WORKER_NATS_STREAM", name)
+	done, err := startWorkerNotifications(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); <-done }()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	const insert = "INSERT INTO batuta_worker_queue VALUES ('private-id','run','ref',$1,'west','WORKER',now(),1)"
+	if _, err = tx.Exec(insert, name); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = consumer.Next(jetstream.FetchMaxWait(350 * time.Millisecond)); err != nats.ErrTimeout {
+		t.Fatalf("rollback: %v", err)
+	}
+	if _, err = db.Exec(insert, name); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := consumer.Next(jetstream.FetchMaxWait(3 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(msg.Data()) != "ready" || msg.Subject() != subject {
+		t.Fatal("unexpected hint")
+	}
+	if err = msg.DoubleAck(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
