@@ -513,8 +513,11 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 	if key != "" {
 		update = a.store.update
 	}
-	err := update(func(s *State) error {
-		idKey := fmt.Sprintf("%s/%d/%s", name, v, key)
+	idKey := ""
+	if key != "" {
+		idKey = fmt.Sprintf("%s/%d/%s", name, v, key)
+	}
+	apply := func(s *State) error {
 		if key != "" && s.Idempotency[idKey] != "" {
 			run = s.Runs[s.Idempotency[idKey]]
 			if run != nil {
@@ -543,7 +546,11 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 		s.advance(run, now)
 		s.audit(actor, "run.start", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), run.ID)
 		return nil
-	})
+	}
+	if handled, err := a.store.startIndependent(name, v, idKey, apply); handled || err != nil {
+		return run, status, err
+	}
+	err := update(apply)
 	return run, status, err
 }
 
@@ -866,6 +873,9 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 		}
 		s.advance(run, now)
 		return nil
+	}
+	if handled, err := a.store.settleIndependent(id, actingWorker(ctx), handle); handled || err != nil {
+		return err
 	}
 	err := a.store.updateExecution(handle)
 	if a.store.pg != nil && errors.Is(err, cachedMiss) {

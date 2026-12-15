@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS batuta_worker_reminder (
  task_id text PRIMARY KEY REFERENCES batuta_worker_queue(task_id) ON DELETE CASCADE,
  retry_at timestamptz NOT NULL
 );
-ALTER TABLE batuta_worker_reminder ADD COLUMN IF NOT EXISTS repeated boolean NOT NULL DEFAULT false;`
+ALTER TABLE batuta_worker_reminder ADD COLUMN IF NOT EXISTS repeated boolean NOT NULL DEFAULT false;
+ALTER TABLE batuta_worker_reminder ADD COLUMN IF NOT EXISTS reservation text;`
 
 type wakeRoute struct{ queue, domain, subject string }
 type wakePublisher func(context.Context, string) error
@@ -26,11 +27,11 @@ type wakePublisher func(context.Context, string) error
 // reservation and publish, another replica can retry after the cooldown.
 // A hint can race another claim. Recheck the first missed reservation
 // promptly, then rate-limit reminders for queues without consumers.
-func reserveBatch(ctx context.Context, db *sql.DB, route wakeRoute, stats *notificationStats) (int, error) {
+func reserveBatch(ctx context.Context, db *sql.DB, route wakeRoute, stats *notificationStats, reservation string) (int, error) {
 	var count, retries int
 	err := db.QueryRowContext(ctx, `WITH reserved AS (
- INSERT INTO batuta_worker_reminder AS m (task_id,retry_at)
- SELECT q.task_id, now()+interval '500 milliseconds'
+ INSERT INTO batuta_worker_reminder AS m (task_id,retry_at,reservation)
+ SELECT q.task_id, now()+interval '25 milliseconds',$4
  FROM batuta_worker_queue q
  LEFT JOIN batuta_worker_reminder r ON r.task_id=q.task_id
  WHERE q.queue=$1 AND q.domain=$2 AND q.kind='WORKER' AND q.ready_at<=now()
@@ -38,8 +39,8 @@ func reserveBatch(ctx context.Context, db *sql.DB, route wakeRoute, stats *notif
  AND NOT EXISTS (SELECT 1 FROM batuta_record WHERE bucket='pausedQueues' AND record_key=$3)
  ORDER BY q.priority DESC,q.ready_at,q.task_id
  LIMIT 32 FOR UPDATE OF q SKIP LOCKED
- ON CONFLICT (task_id) DO UPDATE SET retry_at=now()+interval '15 seconds', repeated=true WHERE m.retry_at<=now() RETURNING repeated) SELECT count(*), count(*) FILTER (WHERE repeated) FROM reserved`,
-		route.queue, route.domain, queueKey(route.queue, route.domain)).Scan(&count, &retries)
+ ON CONFLICT (task_id) DO UPDATE SET retry_at=now()+interval '15 seconds', repeated=true,reservation=excluded.reservation WHERE m.retry_at<=now() RETURNING repeated) SELECT count(*), count(*) FILTER (WHERE repeated) FROM reserved`,
+		route.queue, route.domain, queueKey(route.queue, route.domain), reservation).Scan(&count, &retries)
 	stats.repeated.Add(uint64(retries))
 	return count, err
 }
@@ -50,6 +51,16 @@ type notificationStats struct {
 
 func (n *notificationStats) snapshot() map[string]uint64 {
 	return map[string]uint64{"published": n.published.Load(), "repeated": n.repeated.Load(), "errors": n.errors.Load(), "claimed": n.claimed.Load(), "empty": n.stale.Load()}
+}
+
+// A failed batch may include acknowledged hints. Releasing its remaining
+// rows can cause stale hints, but a lease still requires an atomic claim.
+// A later reservation on another replica must never be released here.
+func releaseFailedBatch(ctx context.Context, db *sql.DB, reservation string) error {
+	op, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, err := db.ExecContext(op, `DELETE FROM batuta_worker_reminder WHERE reservation=$1`, reservation)
+	return err
 }
 
 func dispatchHints(ctx context.Context, s *Store, routes []wakeRoute, publish wakePublisher) {
@@ -66,7 +77,8 @@ func dispatchHints(ctx context.Context, s *Store, routes []wakeRoute, publish wa
 				// cannot get lost between the scan and the wait.
 				changed := s.queueChange(watch)
 				op, cancel := context.WithTimeout(ctx, 2*time.Second)
-				count, err := reserveBatch(op, s.pg.db, route, stats)
+				reservation := newID()
+				count, err := reserveBatch(op, s.pg.db, route, stats, reservation)
 				for i := 0; i < count && err == nil; i++ {
 					err = publish(op, route.subject)
 					if err == nil {
@@ -79,6 +91,11 @@ func dispatchHints(ctx context.Context, s *Store, routes []wakeRoute, publish wa
 				}
 				delay := time.Second // reconcile remote commits, retries and scheduled work
 				if err != nil {
+					if count > 0 {
+						if releaseErr := releaseFailedBatch(ctx, s.pg.db, reservation); releaseErr != nil {
+							log.Printf("could not release failed worker reminders for %s: %v", key, releaseErr)
+						}
+					}
 					stats.errors.Add(1)
 					log.Printf("worker notification failed for %s, retrying: %v", key, err)
 					changed = nil

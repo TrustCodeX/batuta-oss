@@ -49,7 +49,7 @@ func TestWorkerReminders(t *testing.T) {
 	stats := &notificationStats{}
 	check := func(want int) {
 		t.Helper()
-		n, err := reserveBatch(context.Background(), db, wakeRoute{"stock", "west", "test"}, stats)
+		n, err := reserveBatch(context.Background(), db, wakeRoute{"stock", "west", "test"}, stats, newID())
 		if err != nil || n != want {
 			t.Fatalf("got %d, want %d: %v", n, want, err)
 		}
@@ -85,7 +85,7 @@ func TestNotificationReplicaReservation(t *testing.T) {
 	results := make(chan int, 2)
 	for range 2 {
 		go func() {
-			n, err := reserveBatch(context.Background(), db, wakeRoute{queue: "stock"}, &notificationStats{})
+			n, err := reserveBatch(context.Background(), db, wakeRoute{queue: "stock"}, &notificationStats{}, newID())
 			if err != nil {
 				t.Error(err)
 			}
@@ -114,4 +114,32 @@ func TestNotificationDisabled(t *testing.T) {
 	if _, err := startWorkerNotifications(context.Background(), nil); err == nil {
 		t.Fatal("expected configuration error")
 	}
+}
+
+func TestFailedBatchCannotReleaseNewReservation(t *testing.T) {
+	db, _ := notificationDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec("INSERT INTO batuta_worker_queue VALUES ('a','r','ref','stock','','WORKER',now(),1)"); err != nil {
+		t.Fatal(err)
+	}
+	reserve := func(key string, want int) {
+		t.Helper()
+		n, err := reserveBatch(ctx, db, wakeRoute{queue: "stock"}, &notificationStats{}, key)
+		if err != nil || n != want {
+			t.Fatalf("reservation %s: %d %v", key, n, err)
+		}
+	}
+	reserve("old", 1)
+	if _, err := db.Exec("UPDATE batuta_worker_reminder SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	reserve("new", 1)
+	if err := releaseFailedBatch(ctx, db, "old"); err != nil {
+		t.Fatal(err)
+	}
+	reserve("third", 0)
+	if err := releaseFailedBatch(ctx, db, "new"); err != nil {
+		t.Fatal(err)
+	}
+	reserve("third", 1)
 }

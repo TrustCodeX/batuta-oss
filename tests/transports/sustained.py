@@ -24,6 +24,7 @@ claims = defaultdict(list)
 effects = Counter()
 accepted = {}
 done = set()
+last_completion = 0
 LIMIT = int(os.environ.get("INFLIGHT", "64"))
 assert LIMIT > 0
 capacity = asyncio.Semaphore(LIMIT)
@@ -54,9 +55,9 @@ def seed():
         jsonb_set(jsonb_set(jsonb_set(payload,'{id}',to_jsonb('old-'||i)),
             '{input,id}',to_jsonb('old-'||i)), '{tasks,processar,0,id}',to_jsonb('old-task-'||i)),
             run_created_at
-        FROM batuta_record CROSS JOIN generate_series(1,20000) i
+        FROM batuta_record CROSS JOIN generate_series(1,100000) i
         WHERE bucket='runs' AND payload->>'status'='COMPLETED'""")
-        assert c.rowcount == 20000
+        assert c.rowcount == 100000
         c.execute("""INSERT INTO batuta_record(bucket,record_key,payload)
           SELECT 'audit','old-'||i,jsonb_build_object('id','old-'||i,'at','2025-01-01T00:00:00Z',
             'action','run.start','runId','old-'||i)
@@ -68,27 +69,30 @@ def seed():
 
 
 async def post(client, replica, kind, path, body):
-    for attempt in range(2):
-        base = ENGINE[replica ^ attempt]
+    headers = {"Authorization": "Bearer " + (ADMIN if kind == "start" else WORKER)}
+    if kind == "start":
+        headers["Idempotency-Key"] = "sustained-" + body["input"]["id"]
+    for attempt in range(4):
+        base = ENGINE[replica ^ (attempt % 2)]
         start = time.monotonic()
         status = None
         retry = False
         try:
-            token = ADMIN if kind == "start" else WORKER
-            async with client.post(base + path, json=body, headers={"Authorization": "Bearer " + token}) as r:
+            async with client.post(base + path, json=body, headers=headers) as r:
                 status = r.status
                 result = await r.json() if status in (200, 201) else None
                 if status in (200, 201, 204):
                     return status, result
-                retry = status >= 500 and kind != "start"
+                retry = status >= 500
         except (aiohttp.ClientError, asyncio.TimeoutError) as ex:
             status = type(ex).__name__
-            # No blind replay of a possibly committed workflow start.
-            retry = kind != "start" or isinstance(ex, aiohttp.ClientConnectorError)
+            retry = True
         finally:
             requests.append((start - origin, kind, status, (time.monotonic() - start) * 1000))
         if not retry:
             break
+        if attempt:
+            await asyncio.sleep(0.05 * attempt)
     return None, None
 
 
@@ -100,6 +104,7 @@ def release(key):
 
 
 async def worker(client, js, slot):
+    global last_completion
     sub = await js.pull_subscribe_bind(consumer="bench", stream="WORK")
     while True:
         try:
@@ -140,6 +145,7 @@ async def worker(client, js, slot):
             {"lease": task["lease"], "output": {"result": "ok"}},
         )
         if status and key not in done:
+            last_completion = elapsed()
             done.add(key)
             release(key)
 
@@ -199,6 +205,7 @@ def reconcile():
     expected = set(range(N))
     emit(
         reconciliation=dict(
+            last_completion_seconds=round(last_completion, 3),
             never_submitted=N - len(sent),
             submitted_not_persisted=len(sent.keys() - ids.keys()),
             persisted_unfinished=len(ids.keys() - completed),

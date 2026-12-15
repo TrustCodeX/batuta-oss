@@ -39,8 +39,8 @@ CREATE INDEX IF NOT EXISTS batuta_active_runs ON batuta_record (record_key)
 WHERE bucket='runs' AND coalesce(payload->>'status','') NOT IN ` + terminalSQL + `;
 CREATE INDEX IF NOT EXISTS batuta_finished_children ON batuta_record ((payload->>'parentId'))
 WHERE bucket='runs' AND payload ? 'parentId' AND payload->>'status' IN ` + terminalSQL + `;
-CREATE INDEX IF NOT EXISTS batuta_scheduler_records ON batuta_record (bucket)
-WHERE bucket NOT IN ('runs','audit');
+CREATE INDEX IF NOT EXISTS batuta_scheduler_data ON batuta_record (bucket)
+WHERE bucket NOT IN ('runs','audit','idempotency');
 CREATE INDEX IF NOT EXISTS batuta_audit_oldest ON batuta_record
 ((rtrim(payload->>'at','Z')) COLLATE "C", record_key COLLATE "C") WHERE bucket='audit';
 CREATE TABLE IF NOT EXISTS batuta_payload (
@@ -66,8 +66,7 @@ const aggregateActiveState = activePrefix + activeSuffix
 const aggregateExecutionState = activePrefix + " AND bucket <> 'workers'" + activeSuffix
 const activePrefix = `(
     WITH active AS (
-        SELECT bucket, record_key, payload FROM batuta_record WHERE bucket='runs'
-        AND coalesce(payload->>'status','') NOT IN ` + terminalSQL + `
+        SELECT 'runs'::text AS bucket,record_key,payload FROM batuta_active_run
     ), scheduling AS (
         SELECT * FROM active
         UNION ALL
@@ -75,7 +74,7 @@ const activePrefix = `(
         WHERE bucket='runs' AND payload ? 'parentId' AND payload->>'status' IN ` + terminalSQL + `
             AND payload->>'parentId' IN (SELECT record_key FROM active)
         UNION ALL
-        SELECT bucket, record_key, payload FROM batuta_record WHERE bucket NOT IN ('runs','audit')`
+        SELECT bucket, record_key, payload FROM batuta_record WHERE bucket NOT IN ('runs','audit','idempotency')`
 const activeSuffix = `
     )
     SELECT jsonb_object_agg(bucket, records)::text
@@ -100,6 +99,7 @@ func activeState(state State) State {
 	}
 	state.Runs = active
 	state.Audit = nil
+	state.Idempotency = map[string]string{}
 	return state
 }
 
@@ -140,7 +140,7 @@ func (s *Store) initializePostgres(importPath string) error {
 	if _, err = tx.ExecContext(ctx, postgresDDL); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL); err != nil {
+	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL+activeDDL); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -357,7 +357,7 @@ const trimAudit = `
 DELETE FROM batuta_record WHERE bucket='audit' AND record_key IN (
  SELECT record_key FROM batuta_record WHERE bucket='audit'
  ORDER BY rtrim(payload->>'at','Z') COLLATE "C", record_key COLLATE "C"
- LIMIT (SELECT greatest(count(*) - $1, 0) FROM batuta_record WHERE bucket='audit')
+ LIMIT (SELECT greatest(entries - $1, 0) FROM batuta_audit_size WHERE id=1)
 )`
 
 func (s *Store) readAudit(fn func(*State) any) (json.RawMessage, error) {
