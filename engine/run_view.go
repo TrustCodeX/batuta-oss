@@ -406,8 +406,10 @@ func (a *api) taskAttemptLogs(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// notifyWatchers runs under Store.mu, after a successful commit.
+// notifyWatchers runs after a successful commit.
 func (s *Store) notifyWatchers() {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
 	if s.watchSignal != nil {
 		close(s.watchSignal)
 		s.watchSignal = nil
@@ -415,6 +417,8 @@ func (s *Store) notifyWatchers() {
 }
 
 func (s *Store) watchChannel() <-chan struct{} {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
 	if s.watchSignal == nil {
 		s.watchSignal = make(chan struct{})
 	}
@@ -424,6 +428,7 @@ func (s *Store) watchChannel() <-chan struct{} {
 func (s *Store) observeRun(id string, after time.Time, compact bool) (json.RawMessage, <-chan struct{}, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	changed := s.watchChannel()
 	if s.pg != nil {
 		if err := s.refreshPostgres(); err != nil {
 			return nil, nil, err
@@ -450,7 +455,7 @@ func (s *Store) observeRun(id string, after time.Time, compact bool) (json.RawMe
 		snapshot, err := json.Marshal(view)
 		return snapshot, nil, err
 	}
-	return nil, s.watchChannel(), nil
+	return nil, changed, nil
 }
 
 func (a *api) runChanges(w http.ResponseWriter, r *http.Request) error {

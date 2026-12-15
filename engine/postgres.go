@@ -14,6 +14,7 @@ import (
 )
 
 const storageTimeout = 5 * time.Second
+const postgresPoolSize = 8
 
 // Records are stored by bucket and key. The revision row serializes scheduler
 // decisions across replicas so a worker claim and its state change are atomic.
@@ -85,8 +86,9 @@ func activeState(state State) State {
 }
 
 type postgresStore struct {
-	db       *sql.DB
-	revision int64
+	db        *sql.DB
+	pollSlots chan struct{}
+	revision  int64
 }
 
 func openPostgres(connection, importPath string) (*Store, error) {
@@ -94,10 +96,10 @@ func openPostgres(connection, importPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configuração PostgreSQL inválida")
 	}
-	db.SetMaxOpenConns(8)
+	db.SetMaxOpenConns(postgresPoolSize)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxIdleTime(5 * time.Minute)
-	s := &Store{pg: &postgresStore{db: db, revision: -1}, state: emptyState()}
+	s := &Store{pg: &postgresStore{db: db, pollSlots: make(chan struct{}, postgresPoolSize/2), revision: -1}, state: emptyState()}
 	if err = s.initializePostgres(importPath); err != nil {
 		db.Close()
 		return nil, err
@@ -117,6 +119,9 @@ func (s *Store) initializePostgres(importPath string) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, postgresDDL); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

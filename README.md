@@ -246,6 +246,8 @@ Para registrar progresso, envie `POST /api/worker/tasks/{id}/logs` com o token d
 
 Em **Configuração → Credenciais de workers**, um administrador pode emitir e revogar tokens. Distribua cada token pelo cofre ao serviço correspondente. O token só é retornado na criação. Uma permissão sem domínio vale para a fila no domínio padrão. O mesmo token que reivindicou a tentativa autentica o heartbeat, os logs, os payloads e o resultado. Os clientes REST nativos, clientes compatíveis com Conductor e gRPC podem usar as credenciais dedicadas. O exemplo Python usa o valor em `BATUTA_WORKER_TOKEN`.
 
+No PostgreSQL, o motor mantém um índice das tentativas elegíveis de workers. O poll reserva a linha da execução e grava o lease e o histórico na mesma transação. Filas com limite de concorrência ou taxa usam o agendador que coordena esses limites entre domínios. O contrato de polling e os tokens dos workers continuam os mesmos.
+
 Na página da fila, o administrador pode pausar novas entregas e registrar um motivo. A pausa é persistida por fila e domínio. Os workers podem concluir as tarefas já recebidas e os prazos continuam contando.
 
 Depois de migrar os workers, você pode configurar `BATUTA_DISABLE_SHARED_WORKER_TOKEN=true` no motor para exigir credenciais dedicadas. Durante uma rotação, emita o novo token com outro nome, troque-o no worker e deixe as tentativas antigas terminarem antes de revogar o anterior.
