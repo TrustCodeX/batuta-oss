@@ -96,22 +96,27 @@ func (s *State) pollBatch(queue, domain, worker string, count int, legacy, allow
 	})
 	claims := make([]*Claim, 0, min(count, len(candidates)))
 	for _, next := range candidates[:min(count, len(candidates))] {
-		t := next.task
-		t.Status, t.Worker, t.Lease, t.Legacy = "RUNNING", worker, newID(), legacy
-		if t.Started == nil {
-			t.Started = newTime(now)
-			if next.step.Timeout > 0 {
-				t.Deadline = newTime(now.Add(time.Duration(next.step.Timeout) * time.Second))
-			}
-		}
-		extend(t, now)
-		next.run.note(now, t.Ref+" · entregue a "+worker)
-		claims = append(claims, &Claim{Task: t, RunID: next.run.ID})
+		claims = append(claims, claimWorkerTask(next, worker, legacy, now))
 		if policy.RateLimit > 0 {
 			s.Dispatches[queue] = append(s.Dispatches[queue], now)
 		}
 	}
 	return claims, readyAt
+}
+
+// claimWorkerTask applies the same lease and execution history in both stores.
+func claimWorkerTask(next candidate, worker string, legacy bool, now time.Time) *Claim {
+	t := next.task
+	t.Status, t.Worker, t.Lease, t.Legacy = "RUNNING", worker, newID(), legacy
+	if t.Started == nil {
+		t.Started = newTime(now)
+		if next.step.Timeout > 0 {
+			t.Deadline = newTime(now.Add(time.Duration(next.step.Timeout) * time.Second))
+		}
+	}
+	extend(t, now)
+	next.run.note(now, t.Ref+" · entregue a "+worker)
+	return &Claim{Task: t, RunID: next.run.ID}
 }
 
 // Empty, already registered polls can wait on a read. The write transaction
@@ -166,32 +171,13 @@ func (a *api) waitForClaims(ctx context.Context, queue, domain, worker string, c
 		changed := a.store.queueChange(watch)
 		claims := []*Claim{}
 		var readyAt time.Time
-		var grantErr error
-		caller := actingWorker(ctx)
-		allowAgent := caller.ID != "" && !legacy
-		write, err := a.store.readActive(func(s *State) any {
-			now := time.Now().UTC()
-			grantErr = s.permitWorkerQueue(caller, queue, domain, now)
-			return grantErr == nil && s.pollMayWrite(queue, domain, worker, allowAgent, now)
-		})
-		if err != nil {
-			return nil, err
+		var err error
+		fallback := true
+		if a.store.pg != nil {
+			claims, fallback, err = a.store.pollPostgres(ctx, queue, domain, worker, count, legacy, watch)
 		}
-		if grantErr != nil {
-			return nil, grantErr
-		}
-		if string(write) == "true" {
-			err = a.store.updateActive(func(s *State) error {
-				now := time.Now().UTC()
-				if err := s.permitWorkerQueue(caller, queue, domain, now); err != nil {
-					return err
-				}
-				claims, readyAt = s.pollBatch(queue, domain, worker, count, legacy, allowAgent, now)
-				for _, claim := range claims {
-					claim.Task.CredentialID = caller.ID
-				}
-				return nil
-			})
+		if err == nil && fallback {
+			claims, readyAt, err = a.pollState(ctx, queue, domain, worker, count, legacy)
 		}
 		if err != nil || len(claims) > 0 || !time.Now().Before(deadline) {
 			return claims, err
@@ -211,6 +197,39 @@ func (a *api) waitForClaims(ctx context.Context, queue, domain, worker string, c
 			return nil, ctx.Err()
 		}
 	}
+}
+
+func (a *api) pollState(ctx context.Context, queue, domain, worker string, count int, legacy bool) ([]*Claim, time.Time, error) {
+	claims := []*Claim{}
+	var readyAt time.Time
+	var grantErr error
+	caller := actingWorker(ctx)
+	allowAgent := caller.ID != "" && !legacy
+	write, err := a.store.readActive(func(s *State) any {
+		now := time.Now().UTC()
+		grantErr = s.permitWorkerQueue(caller, queue, domain, now)
+		return grantErr == nil && s.pollMayWrite(queue, domain, worker, allowAgent, now)
+	})
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if grantErr != nil {
+		return nil, time.Time{}, grantErr
+	}
+	if string(write) == "true" {
+		err = a.store.updateActive(func(s *State) error {
+			now := time.Now().UTC()
+			if err := s.permitWorkerQueue(caller, queue, domain, now); err != nil {
+				return err
+			}
+			claims, readyAt = s.pollBatch(queue, domain, worker, count, legacy, allowAgent, now)
+			for _, claim := range claims {
+				claim.Task.CredentialID = caller.ID
+			}
+			return nil
+		})
+	}
+	return claims, readyAt, err
 }
 
 func queueDetails(s *State) map[string]map[string]int {

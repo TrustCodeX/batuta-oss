@@ -41,6 +41,7 @@ type State struct {
 }
 
 type Store struct {
+	watchMu                  sync.Mutex
 	queueWatches             map[string]*queueWatch
 	watchSignal              chan struct{}
 	disableSharedWorkerToken bool
