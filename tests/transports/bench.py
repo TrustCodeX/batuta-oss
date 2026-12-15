@@ -244,4 +244,5 @@ async def main():
                 for process in workers:
                     process.wait(timeout=12)
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

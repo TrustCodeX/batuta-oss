@@ -36,7 +36,7 @@ SQL
  bin=candidate
  extra=()
  case "$mode" in
-  jetstream)
+  jetstream|sustained)
    start broker --cpus 2 --memory 1536m nats:2.11-alpine -js
    extra=(-e BATUTA_WORKER_NATS_QUEUES=bench -e BATUTA_WORKER_NATS_STREAM=WORK -e BATUTA_WORKER_NATS_URL=nats://broker:4222)
    system=jetstream;;
@@ -54,6 +54,10 @@ SQL
   done
   sleep 2
  fi
- docker run --rm --network "$net" --cpus 4 --memory 2g -e TRIALS="${TRIALS:-3}" -v "$PWD:/bench:ro" batuta-17-runner python -u bench.py "$system" | tee "$out/$mode.jsonl" | cut -c1-360
+ if [[ "$mode" == sustained ]]; then
+  python3 -u inject.py "$net" "$out" | tee "$out/sustained.jsonl"
+ else
+  docker run --rm --network "$net" --cpus 4 --memory 2g -e TRIALS="${TRIALS:-3}" -v "$PWD:/bench:ro" batuta-17-runner python -u bench.py "$system" | tee "$out/$mode.jsonl" | cut -c1-360
+ fi
  cleanup
 done

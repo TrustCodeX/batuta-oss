@@ -47,3 +47,64 @@ The previous active snapshot included all audit records. A revision change could
 | after | 1 | 11.816 | 10.86 | 1 | 7271 | 54.17 | 3.041 |
 | after | 2 | 4.638 | 3.618 | 0 | 7152 | 57.65 | 2.049 |
 | after | 3 | 4.936 | 3.878 | 0 | 7155 | 75.33 | 2.05 |
+
+## Sustained JetStream with fault injection
+
+Use the candidate build and runner above. The host also needs Python 3. Run sequentially with a separate output directory per test. The harness creates disposable containers on a dedicated internal Docker network. Only use the run.sh entry point. The fault controller kills and restarts the named containers created by that run.
+
+```bash
+for limit in 64 8; do
+  trial=$(mktemp -d)
+  cp "$out/candidate" "$trial/candidate"
+  INFLIGHT="$limit" bash tests/transports/run.sh "$trial" sustained
+  echo "$trial"
+done
+```
+
+### Method
+
+- Engine e8f191f, two replicas, PostgreSQL 17 with pg_stat_statements, NATS 2.11 JetStream, same Docker CPU/memory limits as the pilot. The two replicas share one database. The broker restarts in the same container with its storage intact.
+- One warmup, then SQL fixtures from that completed workflow for 20,000 historical rows and 5,000 total audit entries. The fixture changes run and task IDs and workflow input keys. It models storage volume only. Run ANALYZE before measuring.
+- 100 Python pull slots on a shared NATS connection. One WORKER task, 5 ms simulated work, 15 s response timeout, two retries allowed. Each logical ID is counted on receipt and again after the simulated effect. No real downstream service. No HTTP polling fallback for broker failure.
+- 18,000 distinct starts scheduled at 150/s for 120 s. Bound client admission from start through completion. Allow up to another 120 s for backlog, cancel remaining producer requests, then allow 5 s for workers before a database snapshot. The timed-out requests can still commit. A bounded test can leave scheduled requests unsent.
+- SIGKILL broker at 30 s, replica A at 55 s, B at 80 s. Start each again five seconds later. Check the six events in faults.jsonl. Workers and starts alternate between Docker DNS addresses, without a health-aware proxy. One retry on the other address for connection-establishment failures. Ambiguous starts are not retried. Worker calls can retry once on transport or server errors. Starts use no idempotency key, matching the original pilot.
+- Postgres reconciliation compares input keys, acknowledged run IDs, run and final task status, final attempt IDs and the remaining queue. Duplicate worker effects are counted by logical ID. No claim about exactly-once external side effects. Fetch timeouts include normal idle waits.
+- In sustained.jsonl, dispatch measures actual submission through first claim receipt. Scheduled includes client backlog. Ready starts at task readyAt. Percentiles only cover tasks received. Cohorts for these three metrics use scheduled time, while HTTP and SQL use wall-clock windows. A late submission may land in a different window. Use total for the complete distribution. HTTP includes retry attempts and transport errors. API latencies cover successful responses. SQL calls include scheduler work and locks. CPU comes from docker stats sampled roughly every two seconds with 100% equal to one core. Memory is container usage. CPU and rates below cover seconds 0–120 only.
+- The 64-slot capture predates extra fields for actual-send cohorts and the guard against double release after a lost start acknowledgment. A committed start without an acknowledgment may transiently free an extra slot in that capture. The 8-slot run uses the guard. Both use the same engine binary.
+
+### Results and interpretation
+
+Rebuild the table with `python3 tests/transports/summarize_sustained.py`. [Raw 64-slot capture](sustained/64/) and [raw 8-slot capture](sustained/8/) include the output, injection times, resource samples and diagnostic plans. The slot counts here describe the producer admission limit. Both runs use 100 consumers.
+
+| Measure | 64 in flight | 8 in flight |
+|---|---:|---:|
+| Completion acknowledgments at 120 s | 7329 | 7866 |
+| Client HTTP attempts/s (first 120 s) | 195.2 | 207.4 |
+| Successful HTTP responses/s (first 120 s) | 185.4 | 196.9 |
+| SQL calls/s (first 120 s) | 1479.9 | 1572.5 |
+| Engine CPU cores, mean (first 120 s) | 0.207 | 0.146 |
+| PostgreSQL CPU cores, mean (first 120 s) | 0.816 | 0.829 |
+| Time including drain (s) | 245.036 | 245.196 |
+| Dispatch p95 (ms) | 1172.466 | 238.382 |
+| Scheduled to receipt p95 (s) | 148.98 | 145.879 |
+| Ready to receipt p95 (ms) | 479.531 | 229.732 |
+| start HTTP p95 (ms) | 769.887 | 41.557 |
+| poll HTTP p95 (ms) | 28.155 | 15.652 |
+| complete HTTP p95 (ms) | 762.857 | 39.579 |
+| Never submitted | 6053 | 5830 |
+| Submitted logical IDs | 11947 | 12170 |
+| Submitted without a persisted run | 81 | 1 |
+| Acknowledged starts | 11839 | 12168 |
+| Persisted without acknowledgment | 27 | 1 |
+| Persisted runs | 11866 | 12169 |
+| Completed IDs | 11866 | 12169 |
+| Acknowledged but unfinished or missing | 0 | 0 |
+| Duplicate runs | 0 | 0 |
+| Extra deliveries | 0 | 0 |
+| Extra simulated effects | 0 | 0 |
+| Extra task attempts | 0 | 0 |
+| Queued at snapshot | 0 | 0 |
+
+Both clients reconnected once after the broker crash. All persisted tasks completed. Some starts failed before persistence and others committed without a response. The latter include potential cancellations at the producer deadline (start_None). Check run identity before retrying an ambiguous request. Neither configuration sustained the offered rate. Reducing admission lowered observed dispatch latency but left a large producer backlog. One trial per configuration does not isolate causality.
+
+During the runs, a separate read-only EXPLAIN ANALYZE on the active execution query found sequential scans for 39 and 4 active runs. In each same-snapshot comparison, discouraging sequential scans locally changed execution time from 11.298 to 2.260 ms and 9.335 to 0.267 ms respectively. These are diagnostic samples, not a benchmark of an engine change. The settings were rolled back immediately. Investigate planner estimates and revision lock hold time before release.
