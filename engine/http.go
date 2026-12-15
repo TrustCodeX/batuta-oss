@@ -509,12 +509,15 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 
 	var run *Run
 	var status = 201
-	update := a.store.updateActive
+	update := a.store.updateExecution
 	if key != "" {
 		update = a.store.update
 	}
-	err := update(func(s *State) error {
-		idKey := fmt.Sprintf("%s/%d/%s", name, v, key)
+	idKey := ""
+	if key != "" {
+		idKey = fmt.Sprintf("%s/%d/%s", name, v, key)
+	}
+	apply := func(s *State) error {
 		if key != "" && s.Idempotency[idKey] != "" {
 			run = s.Runs[s.Idempotency[idKey]]
 			if run != nil {
@@ -543,7 +546,11 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 		s.advance(run, now)
 		s.audit(actor, "run.start", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), run.ID)
 		return nil
-	})
+	}
+	if handled, err := a.store.startIndependent(name, v, idKey, apply); handled || err != nil {
+		return run, status, err
+	}
+	err := update(apply)
 	return run, status, err
 }
 
@@ -730,10 +737,11 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	var data struct {
-		Worker string `json:"workerId"`
-		Domain string `json:"domain"`
-		Count  int    `json:"count"`
-		Wait   int    `json:"waitMs"`
+		Worker   string `json:"workerId"`
+		Domain   string `json:"domain"`
+		Count    int    `json:"count"`
+		Wait     int    `json:"waitMs"`
+		Notified bool   `json:"notified"`
 	}
 	if err := decode(w, r, &data); err != nil {
 		return err
@@ -745,9 +753,27 @@ func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	if data.Wait < 0 || data.Wait > 10000 {
 		return problem(400, "waitMs fora do intervalo de 0 a 10000")
 	}
-	claims, err := a.waitForClaims(r.Context(), r.PathValue("queue"), data.Domain, data.Worker, data.Count, false, time.Duration(data.Wait)*time.Millisecond)
+	ctx := r.Context()
+	if data.Notified {
+		if data.Wait != 0 || batch {
+			return problem(400, "uma notificação exige reserva individual sem espera")
+		}
+		actor := principalIn(ctx)
+		actor.Worker.notified = true
+		ctx = context.WithValue(ctx, principalContextKey{}, actor)
+	}
+	claims, err := a.waitForClaims(ctx, r.PathValue("queue"), data.Domain, data.Worker, data.Count, false, time.Duration(data.Wait)*time.Millisecond)
 	if err != nil {
 		return err
+	}
+	if data.Notified {
+		if stats := a.store.notifications[queueKey(r.PathValue("queue"), data.Domain)]; stats != nil {
+			if len(claims) > 0 {
+				stats.claimed.Add(1)
+			} else {
+				stats.stale.Add(1)
+			}
+		}
 	}
 	if batch {
 		respond(w, 200, claims)
@@ -848,7 +874,10 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 		s.advance(run, now)
 		return nil
 	}
-	err := a.store.updateActive(handle)
+	if handled, err := a.store.settleIndependent(id, actingWorker(ctx), handle); handled || err != nil {
+		return err
+	}
+	err := a.store.updateExecution(handle)
 	if a.store.pg != nil && errors.Is(err, cachedMiss) {
 		err = a.store.update(handle)
 	}

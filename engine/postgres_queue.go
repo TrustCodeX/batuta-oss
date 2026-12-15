@@ -102,7 +102,9 @@ type queuePollRequest struct {
 	caller                workerAuthorization
 }
 
-func (p queuePollRequest) allowAgent() bool { return p.caller.ID != "" && !p.legacy }
+func (p queuePollRequest) allowAgent() bool {
+	return p.caller.ID != "" && !p.legacy && !p.caller.notified
+}
 
 type queuePollState struct {
 	ready, paused, limited, renew bool

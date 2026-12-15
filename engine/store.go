@@ -41,6 +41,7 @@ type State struct {
 }
 
 type Store struct {
+	notifications            map[string]*notificationStats // initialized once before serving HTTP
 	watchMu                  sync.Mutex
 	queueWatches             map[string]*queueWatch
 	watchSignal              chan struct{}

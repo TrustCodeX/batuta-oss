@@ -204,7 +204,7 @@ func (a *api) pollState(ctx context.Context, queue, domain, worker string, count
 	var readyAt time.Time
 	var grantErr error
 	caller := actingWorker(ctx)
-	allowAgent := caller.ID != "" && !legacy
+	allowAgent := caller.ID != "" && !legacy && !caller.notified
 	write, err := a.store.readActive(func(s *State) any {
 		now := time.Now().UTC()
 		grantErr = s.permitWorkerQueue(caller, queue, domain, now)

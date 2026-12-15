@@ -5306,6 +5306,17 @@
                     "totalWorkers": {
                       "type": "integer"
                     },
+                    "jetstream": {
+                      "description": "Contadores locais desde o início desta réplica para filas com avisos JetStream. published conta confirmações do broker, repeated conta novas reservas de avisos pendentes, errors conta falhas de despacho, claimed e empty contam reservas notificadas com e sem tarefa.",
+                      "type": "object",
+                      "properties": {
+                        "published": {"type": "integer"},
+                        "repeated": {"type": "integer"},
+                        "errors": {"type": "integer"},
+                        "claimed": {"type": "integer"},
+                        "empty": {"type": "integer"}
+                      }
+                    },
                     "activeWorkers": {
                       "type": "integer"
                     },
@@ -11472,6 +11483,11 @@
           },
           "count": {
             "type": "integer"
+          },
+          "notified": {
+            "type": "boolean",
+            "default": false,
+            "description": "Reserva individual após um aviso de fila. Exige waitMs zero e restringe a seleção a WORKER, mesmo com credencial dedicada. Não se aplica ao polling em lote."
           },
           "waitMs": {
             "type": "integer",

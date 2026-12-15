@@ -90,21 +90,22 @@ var taskStatuses = []string{"QUEUED", "RUNNING", "WAITING", "COMPLETED", "FAILED
 var workflowBuckets = []float64{0.1, 0.5, 1, 5, 15, 30, 60, 300, 900, 3600, 14400, 86400}
 
 var (
-	runsMetric        = prometheus.NewDesc("batuta_workflow_runs", "Retained user workflow executions by current status.", []string{"status"}, nil)
-	taskMetric        = prometheus.NewDesc("batuta_task_attempts", "Retained task attempts by current status.", []string{"status"}, nil)
-	queueMetric       = prometheus.NewDesc("batuta_worker_queue_tasks", "Worker tasks per queue; delayed tasks are a subset of queued.", []string{"queue", "status"}, nil)
-	queuePausedMetric = prometheus.NewDesc("batuta_worker_queue_paused", "Whether dispatch is paused for a worker queue and domain.", []string{"queue"}, nil)
-	queueAgeMetric    = prometheus.NewDesc("batuta_worker_queue_oldest_ready_seconds", "Age of the oldest task eligible for a worker, in seconds.", []string{"queue"}, nil)
-	queueSizeMetric   = prometheus.NewDesc("batuta_worker_queues", "Number of known worker queues.", nil, nil)
-	activeMetric      = prometheus.NewDesc("batuta_active_workers", "Worker registrations that polled during the last minute.", nil, nil)
-	defMetric         = prometheus.NewDesc("batuta_active_workflow_definitions", "Names with at least one unarchived workflow version.", nil, nil)
-	scheduleMetric    = prometheus.NewDesc("batuta_enabled_schedules", "Number of enabled workflow schedules.", nil, nil)
-	lastSlotMetric    = prometheus.NewDesc("batuta_schedule_last_automatic_slot_timestamp_seconds", "Unix timestamp of the last automatic slot of an enabled schedule, or zero before its first slot.", []string{"schedule"}, nil)
-	slotFailedMetric  = prometheus.NewDesc("batuta_schedule_last_automatic_slot_failed", "Whether the last automatic slot failed to start or ended unsuccessfully.", []string{"schedule"}, nil)
-	legacyMetric      = prometheus.NewDesc("batuta_workflow_elapsed_seconds", "Sum and count of execution duration of retained completed workflows.", nil, nil)
-	durationMetric    = prometheus.NewDesc("batuta_workflow_duration_seconds", "Execution durations of retained completed workflows.", nil, nil)
-	goroutineMetric   = prometheus.NewDesc("batuta_go_goroutines", "Number of goroutines.", nil, nil)
-	buildMetric       = prometheus.NewDesc("batuta_build_info", "Batuta release and source revision.", []string{"version", "revision"}, nil)
+	runsMetric         = prometheus.NewDesc("batuta_workflow_runs", "Retained user workflow executions by current status.", []string{"status"}, nil)
+	taskMetric         = prometheus.NewDesc("batuta_task_attempts", "Retained task attempts by current status.", []string{"status"}, nil)
+	notificationMetric = prometheus.NewDesc("batuta_worker_notifications_total", "Queue notification events on this engine since startup.", []string{"queue", "event"}, nil)
+	queueMetric        = prometheus.NewDesc("batuta_worker_queue_tasks", "Worker tasks per queue; delayed tasks are a subset of queued.", []string{"queue", "status"}, nil)
+	queuePausedMetric  = prometheus.NewDesc("batuta_worker_queue_paused", "Whether dispatch is paused for a worker queue and domain.", []string{"queue"}, nil)
+	queueAgeMetric     = prometheus.NewDesc("batuta_worker_queue_oldest_ready_seconds", "Age of the oldest task eligible for a worker, in seconds.", []string{"queue"}, nil)
+	queueSizeMetric    = prometheus.NewDesc("batuta_worker_queues", "Number of known worker queues.", nil, nil)
+	activeMetric       = prometheus.NewDesc("batuta_active_workers", "Worker registrations that polled during the last minute.", nil, nil)
+	defMetric          = prometheus.NewDesc("batuta_active_workflow_definitions", "Names with at least one unarchived workflow version.", nil, nil)
+	scheduleMetric     = prometheus.NewDesc("batuta_enabled_schedules", "Number of enabled workflow schedules.", nil, nil)
+	lastSlotMetric     = prometheus.NewDesc("batuta_schedule_last_automatic_slot_timestamp_seconds", "Unix timestamp of the last automatic slot of an enabled schedule, or zero before its first slot.", []string{"schedule"}, nil)
+	slotFailedMetric   = prometheus.NewDesc("batuta_schedule_last_automatic_slot_failed", "Whether the last automatic slot failed to start or ended unsuccessfully.", []string{"schedule"}, nil)
+	legacyMetric       = prometheus.NewDesc("batuta_workflow_elapsed_seconds", "Sum and count of execution duration of retained completed workflows.", nil, nil)
+	durationMetric     = prometheus.NewDesc("batuta_workflow_duration_seconds", "Execution durations of retained completed workflows.", nil, nil)
+	goroutineMetric    = prometheus.NewDesc("batuta_go_goroutines", "Number of goroutines.", nil, nil)
+	buildMetric        = prometheus.NewDesc("batuta_build_info", "Batuta release and source revision.", []string{"version", "revision"}, nil)
 )
 
 type engineCollector struct {
@@ -112,7 +113,7 @@ type engineCollector struct {
 }
 
 func (c engineCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, descriptor := range []*prometheus.Desc{runsMetric, taskMetric, queueMetric, queuePausedMetric, queueAgeMetric, queueSizeMetric,
+	for _, descriptor := range []*prometheus.Desc{runsMetric, taskMetric, notificationMetric, queueMetric, queuePausedMetric, queueAgeMetric, queueSizeMetric,
 		activeMetric, defMetric, scheduleMetric, lastSlotMetric, slotFailedMetric, legacyMetric, durationMetric, goroutineMetric, buildMetric} {
 		ch <- descriptor
 	}
@@ -142,6 +143,11 @@ func observeAutomaticSlot(s *State, value Schedule) scheduleObservation {
 }
 
 func (c engineCollector) Collect(ch chan<- prometheus.Metric) {
+	for key, n := range c.store.notifications {
+		for event, total := range n.snapshot() {
+			ch <- prometheus.MustNewConstMetric(notificationMetric, prometheus.CounterValue, float64(total), key, event)
+		}
+	}
 	now := time.Now().UTC()
 	var current overview
 	var schedules []scheduleObservation
