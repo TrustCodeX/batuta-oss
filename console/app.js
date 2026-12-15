@@ -1541,16 +1541,101 @@ async function decisions(root) {
   });
 }
 
+function transportPath(key) {
+  const [queue, domain = ""] = key.split("@");
+  return "/api/queues/" + segment(queue) + "/transport?" + new URLSearchParams({domain});
+}
+
+function chooseQueue() {
+  const attrs = 'maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,79}"';
+  let key, info;
+  modal("Configurar fila", '<div class="split">' + inputField("queue", "Fila", "", "required " + attrs) +
+    inputField("domain", "Domínio (opcional)", "", attrs) + '</div>' +
+    '<small>Use o nome definido na etapa WORKER. Deixe o domínio vazio para usar o padrão.</small>',
+    "Continuar", async data => {
+      key = data.get("queue") + (data.get("domain") ? "@" + data.get("domain") : "");
+      info = await api(transportPath(key));
+    }, () => transportModal(key, info));
+}
+
+function transportModal(key, info) {
+  const {current, subject, profiles = []} = info;
+  const available = info.postgres && profiles?.length;
+  const path = transportPath(key);
+  const choice = (value, title, description, disabled = false) =>
+    '<label class="transport-option"><input required type="radio" name="mode" value="' + value + '"' +
+    (current.mode === value && !disabled ? " checked" : "") + (disabled ? " disabled" : "") +
+    '><span><strong>' + title + '</strong><small>' + description + '</small></span></label>';
+  const payload = data => ({
+    mode: data.get("mode"), revision: current.revision || "",
+    ...(data.get("mode") === "jetstream" ? {profile: data.get("profile"), stream: data.get("stream").trim()} : {}),
+  });
+  const form = modal("Transporte da fila",
+    '<div class="transport-scope"><strong>' + escape(key) + '</strong> · ' +
+      (info.override ? "Definido no console" : "Padrão da instalação") + '</div>' +
+    '<div class="split">' +
+      choice("http", "HTTP", "O worker consulta a API e aguarda uma tarefa.") +
+      choice("jetstream", "NATS JetStream", "O aviso chega pelo NATS. A reserva continua pela API.", !available) +
+    '</div>' +
+    (!available ? '<p class="form-error">' + (info.postgres ?
+      'Nenhum perfil NATS disponível. Monte o arquivo de perfis nas réplicas e reabra esta tela.' :
+      'O transporte dinâmico requer PostgreSQL. Esta instalação usa HTTP.') + '</p>' : "") +
+    '<fieldset class="transport-fields" hidden><div class="split"><label>Conexão NATS<select name="profile" required>' +
+      (current.profile && !profiles?.includes(current.profile) ? '<option selected disabled value="">Perfil indisponível</option>' : "") +
+      (profiles || []).map(name => '<option' + (name === current.profile ? " selected" : "") + '>' + escape(name) + '</option>').join("") +
+      '</select></label>' + inputField("stream", "Stream existente", current.stream, 'required maxlength="96" placeholder="Detectar ao testar"') +
+    '</div><div>Assunto <code>' + escape(subject) + '</code></div>' +
+    '<small>Configure um consumidor pull durável para este assunto e um worker compatível. Deixe o stream vazio para detectá-lo no teste. Nenhuma mensagem será publicada.</small>' +
+    '<div class="row">' + button("Testar conexão", "test-stream") + '<span role="status"></span></div></fieldset>' +
+    (info.override ? '<label class="check"><input type="radio" name="mode" value="default"> Restaurar padrão da instalação (' +
+      (info.default ? 'JetStream · ' + escape(info.default) : 'HTTP') + ')</label>' : "") +
+    '<small>As réplicas aplicam a mudança sem reiniciar. Tarefas em andamento mantêm a reserva. Ao voltar para HTTP, mantenha workers de polling ativos.</small>',
+    "Salvar transporte", data => api(path, "PUT", payload(data)), async () => {
+      announce("Configuração salva. As réplicas buscam alterações a cada segundo.");
+      const target = form.elements.mode.value === "default" ? "#/workers" : "#/workers/" + segment(key);
+      if (location.hash === target) await route();
+      else location.hash = target;
+    });
+  const fields = form.querySelector("fieldset");
+  const result = fields.querySelector('[role="status"]');
+  const test = fields.querySelector("button");
+  let generation = 0;
+  function update() {
+    generation++;
+    fields.hidden = fields.disabled = form.elements.mode.value !== "jetstream";
+    result.textContent = "";
+    form.querySelector('[type="submit"]').disabled = !info.postgres || !form.elements.mode.value;
+  }
+  update();
+  form.addEventListener("input", update);
+  action(form, "test-stream", async () => {
+    if (!fields.querySelector("select").reportValidity()) return;
+    const check = ++generation;
+    test.disabled = true;
+    result.textContent = "Consultando…";
+    try {
+      const {stream} = await api(path.replace("/transport?", "/transport/test?"), "POST", payload(new FormData(form)));
+      if (check === generation) {
+        form.elements.stream.value = stream;
+        result.textContent = "Conexão e assunto confirmados.";
+      }
+    } catch (error) {
+      if (check === generation) result.textContent = error.message;
+    } finally { test.disabled = false; }
+  });
+}
+
 async function workers(root) {
   const [workers, queues] = await Promise.all([api("/api/workers"), api("/api/queues")]);
   root.innerHTML = head("Workers", "Acompanhe filas e a última consulta de cada worker.", button("Atualizar", "refresh") +
     '<a class="button" href="#/workers/-failures">Falhas de tarefas</a>' +
     (isAdmin() ? '<a class="button" href="#/settings/credentials">Credenciais de workers</a>' : "")) +
-    panel("Filas", table(["Fila", "Estado", "Aguardando", "Com atraso", "Em execução"], Object.entries(queues).sort().map(([name, stats]) =>
+    panel("Filas", table(["Fila", "Estado", "Transporte", "Aguardando", "Com atraso", "Em execução"], Object.entries(queues).sort().map(([name, stats]) =>
       ['<a href="#/workers/' + segment(name) + '">' + escape(name) + '</a>', stats.paused ? badge("PAUSED") : "Ativa",
-        stats.queued, stats.delayed || 0, stats.running]), empty("Nenhuma fila registrada"))) +
+        stats.jetstream ? "JetStream" : "HTTP", stats.queued, stats.delayed || 0, stats.running]), empty("Nenhuma fila registrada")), writeButton("Configurar fila", "configure-queue")) +
     panel("Workers registrados", table(["Worker", "Fila", "Domínio", "Última consulta"], workers.map(worker =>
       [escape(worker.id), escape(worker.queue), escape(worker.domain || "—"), date(worker.seenAt)]), empty("Nenhum worker fez polling ainda")));
+  action(root, "configure-queue", chooseQueue);
   action(root, "refresh", route);
 }
 
@@ -1600,12 +1685,14 @@ async function queueDetails(root, key) {
   let offset = 0;
   let status = "";
   let request = 0;
+  let pendingChecks = 0;
 
   async function refresh() {
     const sequence = ++request;
     const scope = new URLSearchParams({ domain });
     const options = new URLSearchParams({ domain, status, limit, offset });
-    const [info, work] = await Promise.all([api(endpoint + "?" + scope), api(endpoint + "/tasks?" + options)]);
+    const [info, work, transport] = await Promise.all([api(endpoint + "?" + scope), api(endpoint + "/tasks?" + options),
+      isAdmin() ? api(transportPath(key)) : null]);
     if (!root.isConnected || sequence !== request) return;
     if (!work.items.length && offset > 0) {
       offset = Math.max(0, offset - limit);
@@ -1620,8 +1707,13 @@ async function queueDetails(root, key) {
       '<div class="stats">' + [["Na fila", info.counts.queued], ["Em execução", info.counts.running],
         ["Com atraso", info.counts.delayed], ["Workers ativos", info.activeWorkers]].map(([label, count]) =>
         '<div class="stat"><small>' + label + '</small><strong>' + count + '</strong></div>').join("") + '</div>' +
+      (transport ? panel("Transporte da fila", '<div class="panel-body transport-scope"><strong>' +
+        (transport.current.mode === "jetstream" ? 'NATS JetStream</strong> · ' + escape(transport.current.profile) + ' / ' +
+          escape(transport.current.stream) + ' · <code>' + escape(transport.subject) + '</code>' : 'HTTP</strong> · Polling') +
+        (!transport.applied ? '<p>Esta réplica ainda não aplicou a configuração. Atualize para conferir o estado.</p>' : "") + '</div>',
+        button("Configurar transporte", "configure-transport")) : "") +
       (info.jetstream ? panel("Avisos via NATS JetStream",
-        '<p>Contadores desta réplica desde a inicialização. A reserva das tarefas continua pela API HTTP.</p>' +
+        '<p>Contadores desta réplica desde a ativação da fila. A reserva das tarefas continua pela API HTTP.</p>' +
         table(["Avisos confirmados", "Reagendados", "Falhas", "Tarefas reservadas", "Sem tarefa"],
           [[info.jetstream.published, info.jetstream.repeated, info.jetstream.errors, info.jetstream.claimed,
             info.jetstream.empty].map(value => escape(String(value)))])) : "") +
@@ -1649,6 +1741,12 @@ async function queueDetails(root, key) {
       offset = 0;
       refresh().catch(error => announce(error.message));
     });
+    if (transport && !transport.applied && pendingChecks++ < 3) {
+      setTimeout(() => {
+        if (root.isConnected && request === sequence) refresh().catch(error => announce(error.message));
+      }, 1200);
+    }
+    action(root, "configure-transport", async () => transportModal(key, await api(transportPath(key))));
     action(root, "pause-queue", () => {
       const pause = !info.pause;
       const title = pause ? "Pausar fila" : "Retomar fila";

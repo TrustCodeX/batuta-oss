@@ -217,6 +217,9 @@ func (a *api) router() http.Handler {
 		{"GET /api/queues", a.queues},
 		{"GET /api/queues/{queue}", a.queueOverview},
 		{"PUT /api/queues/{queue}/pause", a.setQueuePause},
+		{"GET /api/queues/{queue}/transport", a.queueTransport},
+		{"PUT /api/queues/{queue}/transport", a.queueTransport},
+		{"POST /api/queues/{queue}/transport/test", a.queueTransport},
 		{"GET /api/queues/{queue}/tasks", a.queueTasks},
 		{"GET /api/events", a.events},
 		{"GET /api/events/search", a.searchEvents},
@@ -767,7 +770,7 @@ func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if data.Notified {
-		if stats := a.store.notifications[queueKey(r.PathValue("queue"), data.Domain)]; stats != nil {
+		if stats := a.store.notificationSnapshot()[queueKey(r.PathValue("queue"), data.Domain)]; stats != nil {
 			if len(claims) > 0 {
 				stats.claimed.Add(1)
 			} else {
@@ -899,7 +902,20 @@ func (a *api) workers(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) queues(w http.ResponseWriter, r *http.Request) error {
-	return a.showActive(w, func(s *State) any { return queueDetails(s) })
+	return a.showActive(w, func(s *State) any {
+		queues := queueDetails(s)
+		for key := range a.store.transportDefaults {
+			if queues[key] == nil {
+				queues[key] = map[string]int{"queued": 0, "running": 0, "delayed": 0}
+			}
+		}
+		for key, counts := range queues {
+			if a.store.effectiveTransport(s, key).Mode == "jetstream" {
+				counts["jetstream"] = 1
+			}
+		}
+		return queues
+	})
 }
 
 func (a *api) events(w http.ResponseWriter, r *http.Request) error {

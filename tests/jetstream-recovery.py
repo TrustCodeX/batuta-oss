@@ -93,6 +93,13 @@ def main(tmp, pg, port, broker, nats_port):
 
     a, b = addr(), addr()
     workflow = "workflows/stock-demo/1"
+    if os.environ.get("BATUTA_TEST_TRANSPORT_UI") == "true":
+        with process(tmp / "engine", BATUTA_ADDR=a, BATUTA_ADMIN_TOKEN=admin, BATUTA_WORKER_TOKEN=worker,
+                     BATUTA_DATABASE_URL=url, BATUTA_WORKER_NATS_URL=target):
+            wait(lambda: api(a, "health"))
+            subprocess.run(["node", "tests/transport-smoke.mjs"], check=True,
+                           env={**os.environ, "BATUTA_URL": "http://" + a, "BATUTA_ADMIN_TOKEN": admin})
+
     command("docker", "pause", broker)
     with engine(a), engine(b):
         wait(lambda: api(a, "health"))

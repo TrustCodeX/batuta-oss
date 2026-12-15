@@ -143,7 +143,7 @@ func observeAutomaticSlot(s *State, value Schedule) scheduleObservation {
 }
 
 func (c engineCollector) Collect(ch chan<- prometheus.Metric) {
-	for key, n := range c.store.notifications {
+	for key, n := range c.store.notificationSnapshot() {
 		for event, total := range n.snapshot() {
 			ch <- prometheus.MustNewConstMetric(notificationMetric, prometheus.CounterValue, float64(total), key, event)
 		}
