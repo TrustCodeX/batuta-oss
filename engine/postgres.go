@@ -121,7 +121,7 @@ func (s *Store) initializePostgres(importPath string) error {
 	if _, err = tx.ExecContext(ctx, postgresDDL); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL); err != nil {
+	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

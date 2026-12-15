@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"net/url"
+	"os"
+	"testing"
+)
+
+func notificationDB(t *testing.T) (*sql.DB, string) {
+	t.Helper()
+	dsn := os.Getenv("BATUTA_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BATUTA_TEST_DATABASE_URL not set")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "wake_" + newID()
+	if _, err = admin.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE"); admin.Close() })
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	s, err := openPostgres(u.String(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.close() })
+	return s.pg.db, u.String()
+}
+
+func TestWorkerReminders(t *testing.T) {
+	db, _ := notificationDB(t)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		n, err := reserveHints(context.Background(), db, wakeRoute{"stock", "west", "test"})
+		if err != nil || n != want {
+			t.Fatalf("got %d, want %d: %v", n, want, err)
+		}
+	}
+	exec(`INSERT INTO batuta_worker_queue VALUES
+ ('a','r','ref','stock','west','WORKER',now(),1),
+ ('b','r','ref','stock','east','WORKER',now(),1),
+ ('c','r','ref','stock','west','AGENT',now(),1),
+ ('d','r','ref','stock','west','WORKER',now()+interval '1 day',1)`)
+	exec(`INSERT INTO batuta_record(bucket,record_key,payload) VALUES('pausedQueues','stock@west','{}')`)
+	check(0)
+	exec("DELETE FROM batuta_record WHERE bucket='pausedQueues'")
+	check(1)
+	check(0)
+	exec("UPDATE batuta_worker_reminder SET retry_at=now()")
+	check(1)
+	exec("DELETE FROM batuta_worker_queue WHERE task_id='a'")
+	check(0)
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM batuta_worker_reminder").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("orphan reminders: %d %v", n, err)
+	}
+}
