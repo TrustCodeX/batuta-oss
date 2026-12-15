@@ -59,6 +59,9 @@ func (a *api) queueOverview(w http.ResponseWriter, r *http.Request) error {
 		})
 		result := Object{"queue": queue, "domain": domain, "counts": counts, "totalWorkers": len(workers), "activeWorkers": active,
 			"workers": workers[:min(100, len(workers))]}
+		if stats := a.store.notifications[queueKey(queue, domain)]; stats != nil {
+			result["jetstream"] = stats.snapshot()
+		}
 		if pause, ok := s.PausedQueues[queueKey(queue, domain)]; ok {
 			result["pause"] = pause
 		}

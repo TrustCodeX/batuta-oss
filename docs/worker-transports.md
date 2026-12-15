@@ -10,7 +10,7 @@ HTTP remains the default. Opt in per queue and domain without modifying workflow
 
 - [x] 1. PostgreSQL outbox and transport boundary. Reuse the transactionally maintained ready projection as the pending set. Track delivery separately, bound retries, recover after crash, coordinate replicas. Verify rollback, delays, cancellation and disabled mode.
 - [x] 2. JetStream publisher. Explicit queue/domain allowlist, dedicated subjects and stream, no payload or secrets. Validate isolation, broker outage, reconnect and duplicate notices. Keep HTTP available.
-- [ ] 3. Go SDK consumer and runnable example. Durable pull, explicit ACK, cancellation and backpressure. Validate a real workflow, cross-replica renewal, logs, completion, stale notices and lease expiry.
+- [x] 3. Go SDK consumer and runnable example. Durable pull, explicit ACK, cancellation and backpressure. Validate a real workflow, cross-replica renewal, logs, completion, stale notices and lease expiry.
 - [ ] 4. Operations. Add metrics for age, delivery, retries and claims, queue view, least-privilege setup, bilingual integration docs and changelog. Test rolling upgrades and rollback to HTTP.
 - [ ] 5. Compare v0.28.5 HTTP, new HTTP, JetStream and Celery/RabbitMQ with identical workers, idle interval and bursts. Repeat with two engines and broker/engine failures. Save harness, hardware, samples, p50/p95/p99, throughput, API/DB CPU, memory, connections, disconnects, duplicate effects and recovery. Review before release.
 - [ ] 6. RabbitMQ adapter after JetStream validation. Reuse contract tests, verify publisher confirms and competing consumers.
@@ -25,5 +25,11 @@ Initial scope is ordinary WORKER tasks. AGENT and other specialized clients keep
 - [x] PostgreSQL projection plus cascading reminder rows. Tests cover rollback, delayed and paused work, AGENT exclusion from notices, deletion, concurrent reservations, default-off and incomplete configuration.
 - [x] JetStream integration with a disposable broker and PostgreSQL 17. The engine accepted work while the broker was paused at startup. After resuming it, the Go worker logged “Stock checked” and completed the workflow on the next reminder. Initial synchronous connect delayed HTTP startup, so the connection now starts independently.
 - [x] Go SDK wait hook, immediate HTTP claim, explicit ACK/NAK, stale hints and lost ACK handling. [Local reproduction](../examples/jetstream/README.md).
-- [ ] Resume at milestone 3. Automate the manual outage scenario, test a worker disconnect during execution, verify lease expiry and heartbeat across replicas with a live broker. Review queue isolation for credentials that can claim AGENT tasks. Do not mix task kinds in a notification queue.
-- [ ] Before benchmarking, measure dispatcher idle SQL cost and burst latency. Current starting values are 100 ms between scans per replica, batches of 32 notices per route and a 15 s reminder while still queued. Compare event-driven wakeups plus periodic reconciliation. These are implementation defaults, not performance guarantees.
+- [x] Milestone 3. Automate the manual outage scenario, test a worker disconnect during execution, verify lease expiry and heartbeat across replicas with a live broker. Review queue isolation for credentials that can claim AGENT tasks. Notified polls exclude AGENT on both storage backends. Dedicated queues remain recommended.
+- [ ] Before benchmarking, measure dispatcher idle SQL cost and burst latency. Original starting values are 100 ms between scans per replica, batches of 32 notices per route and a 15 s reminder while still queued. Compare event-driven wakeups plus periodic reconciliation. These are implementation defaults, not performance guarantees.
+
+### Milestones 3 and 4
+
+- Run `python3 tests/jetstream-recovery.py` with Docker and Go. This isolates two engines, a paused broker, Go SDK consumer, abandoned lease, stale claim, cross-replica heartbeat/log/completion and HTTP rollback.
+- [Operations, staged changelog and integration guide in EN and PT](worker-notifications.md). The console and Prometheus expose replica-local counters. Keep the public release portal on its published version until release.
+- Post-commit queue watches trigger local scans. Remote commits and timers reconcile every second. Each route reserves up to 32 hints at once. The first reminder is eligible after 500 ms, subsequent ones after 15 s. The first run exposed a tail near the original 15 s cooldown.

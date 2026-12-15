@@ -58,6 +58,10 @@ func startWorkerNotifications(ctx context.Context, s *Store) (<-chan struct{}, e
 			return nil, errors.New("invalid worker NATS URL")
 		}
 	}
+	s.notifications = make(map[string]*notificationStats, len(routes))
+	for _, route := range routes {
+		s.notifications[queueKey(route.queue, route.domain)] = &notificationStats{}
+	}
 	go func() {
 		defer close(done)
 		var nc *nats.Conn
@@ -80,7 +84,7 @@ func startWorkerNotifications(ctx context.Context, s *Store) (<-chan struct{}, e
 			log.Print("worker JetStream initialization failed")
 			return
 		}
-		dispatchHints(ctx, s.pg.db, routes, func(ctx context.Context, subject string) error {
+		dispatchHints(ctx, s, routes, func(ctx context.Context, subject string) error {
 			_, err := js.Publish(ctx, subject, []byte("ready"), jetstream.WithExpectStream(stream))
 			return err
 		})

@@ -76,13 +76,13 @@ def main(tmp, pg, port, broker, nats_port):
         with urllib.request.urlopen(req, timeout=4) as response:
             return json.loads(response.read() or "null")
 
-    def engine(host, enabled=True):
+    def engine(host, enabled=True, binary=None):
         settings = dict(BATUTA_ADDR=host, BATUTA_ADMIN_TOKEN=admin,
                         BATUTA_WORKER_TOKEN=worker, BATUTA_DATABASE_URL=url)
         if enabled:
             settings.update(BATUTA_WORKER_NATS_URL=target, BATUTA_WORKER_NATS_STREAM="BATUTA_WORK",
                             BATUTA_WORKER_NATS_QUEUES="stock")
-        return process(tmp / "engine", **settings)
+        return process(binary or tmp / "engine", **settings)
 
     def consumer(host):
         return process(tmp / "worker", BATUTA_URL="http://" + host,
@@ -134,6 +134,21 @@ def main(tmp, pg, port, broker, nats_port):
         settle(a, live, "complete", output={"ok": True})
         assert api(b, "runs/" + third)["status"] == "COMPLETED"
         print("PASS cross-replica completion")
+
+    # Optional previous release to verify the rolling upgrade boundary.
+    old = os.environ.get("BATUTA_TEST_PREVIOUS_ENGINE")
+    if old:
+        with engine(a, False, old), engine(b):
+            wait(lambda: api(a, "health"))
+            wait(lambda: api(b, "health"))
+            legacy = api(a, workflow + "/start", {})["id"]
+            with consumer(b):
+                wait(lambda: api(a, "runs/" + legacy)["status"] == "COMPLETED", 25)
+            mixed = api(b, workflow + "/start", {})["id"]
+            old_task = api(a, "worker/poll/stock", {"workerId":"legacy"}, worker)["task"]
+            settle(b, old_task, "complete", output={})
+            assert api(a, "runs/" + mixed)["status"] == "COMPLETED"
+            print("PASS mixed release in both directions")
 
     with engine(a, False):
         wait(lambda: api(a, "health"))

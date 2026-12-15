@@ -1620,6 +1620,11 @@ async function queueDetails(root, key) {
       '<div class="stats">' + [["Na fila", info.counts.queued], ["Em execução", info.counts.running],
         ["Com atraso", info.counts.delayed], ["Workers ativos", info.activeWorkers]].map(([label, count]) =>
         '<div class="stat"><small>' + label + '</small><strong>' + count + '</strong></div>').join("") + '</div>' +
+      (info.jetstream ? panel("Avisos via NATS JetStream",
+        '<p>Contadores desta réplica desde a inicialização. A reserva das tarefas continua pela API HTTP.</p>' +
+        table(["Avisos confirmados", "Reagendados", "Falhas", "Tarefas reservadas", "Sem tarefa"],
+          [[info.jetstream.published, info.jetstream.repeated, info.jetstream.errors, info.jetstream.claimed,
+            info.jetstream.empty].map(value => escape(String(value)))])) : "") +
       panel("Tarefas da fila", table(["Etapa", "Execução", "Status", "Worker", "Pronta em"], work.items.map(task => [
         '<strong>' + escape(task.ref) + '</strong><br><small>Tentativa ' + task.attempt + '</small>',
         '<a href="' + runLink(task.runId) + '">' + escape(task.workflow) + '</a>',

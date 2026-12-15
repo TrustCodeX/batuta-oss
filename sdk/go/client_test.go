@@ -180,3 +180,40 @@ func TestWakeupClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleNotificationWorkerCancelsWithoutHTTP(t *testing.T) {
+	c, err := New("http://localhost", "example", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("unexpected HTTP poll")
+		return nil, errors.New("unexpected poll")
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waiting := make(chan struct{}, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- c.RunWorker(ctx, WorkerConfig{WorkerID: "idle", Queue: "stock", Concurrency: 2, WaitForWork: func(ctx context.Context) (func(bool) error, error) {
+			waiting <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}, func(context.Context, Claim) (Object, error) { return nil, errors.New("unexpected claim") })
+	}()
+	for range 2 {
+		select {
+		case <-waiting:
+		case <-time.After(3 * time.Second):
+			t.Fatal("worker did not wait")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker failed to stop")
+	}
+}

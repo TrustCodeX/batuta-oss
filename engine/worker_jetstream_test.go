@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -123,5 +125,34 @@ func TestNotifiedPollExcludesAgents(t *testing.T) {
 				t.Fatal("missing agent")
 			}
 		})
+	}
+}
+
+func TestNotificationCounters(t *testing.T) {
+	s, err := openStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	stats := &notificationStats{}
+	stats.published.Add(2)
+	stats.repeated.Add(1)
+	stats.errors.Add(1)
+	s.notifications = map[string]*notificationStats{"stock@west": stats}
+	s.metricsToken = "test-notification-metrics-token"
+	h := (&api{s, testAdmin, testWorker}).router()
+	call(t, h, "PUT", "/api/workflows/observe/1", testAdmin, `{"steps":[{"id":"work","type":"WORKER","queue":"stock","domain":"west"}]}`, 201)
+	call(t, h, "POST", "/api/workflows/observe/1/start", testAdmin, `{}`, 201)
+	for _, status := range []int{200, 204} {
+		call(t, h, "POST", "/api/worker/poll/stock", testWorker, `{"workerId":"w","domain":"west","notified":true}`, status)
+	}
+	overview := parse[struct {
+		JetStream map[string]uint64 `json:"jetstream"`
+	}](t, call(t, h, "GET", "/api/queues/stock?domain=west", testAdmin, "", 200))
+	metrics := string(call(t, h, "GET", "/metrics", s.metricsToken, "", 200))
+	for name, value := range map[string]uint64{"published": 2, "claimed": 1, "empty": 1, "repeated": 1, "errors": 1} {
+		if overview.JetStream[name] != value || !strings.Contains(metrics, fmt.Sprintf(`batuta_worker_notifications_total{event="%s",queue="stock@west"} %d`, name, value)) {
+			t.Errorf("missing %s=%d, overview: %v", name, value, overview)
+		}
 	}
 }

@@ -46,9 +46,10 @@ func TestWorkerReminders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	stats := &notificationStats{}
 	check := func(want int) {
 		t.Helper()
-		n, err := reserveHints(context.Background(), db, wakeRoute{"stock", "west", "test"})
+		n, err := reserveBatch(context.Background(), db, wakeRoute{"stock", "west", "test"}, stats)
 		if err != nil || n != want {
 			t.Fatalf("got %d, want %d: %v", n, want, err)
 		}
@@ -67,6 +68,9 @@ func TestWorkerReminders(t *testing.T) {
 	check(1)
 	exec("DELETE FROM batuta_worker_queue WHERE task_id='a'")
 	check(0)
+	if stats.repeated.Load() != 1 {
+		t.Fatal("expected one reminder")
+	}
 	var n int
 	if err := db.QueryRow("SELECT count(*) FROM batuta_worker_reminder").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("orphan reminders: %d %v", n, err)
@@ -81,7 +85,7 @@ func TestNotificationReplicaReservation(t *testing.T) {
 	results := make(chan int, 2)
 	for range 2 {
 		go func() {
-			n, err := reserveHints(context.Background(), db, wakeRoute{queue: "stock"})
+			n, err := reserveBatch(context.Background(), db, wakeRoute{queue: "stock"}, &notificationStats{})
 			if err != nil {
 				t.Error(err)
 			}

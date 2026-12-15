@@ -759,6 +759,15 @@ func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if data.Notified {
+		if stats := a.store.notifications[queueKey(r.PathValue("queue"), data.Domain)]; stats != nil {
+			if len(claims) > 0 {
+				stats.claimed.Add(1)
+			} else {
+				stats.stale.Add(1)
+			}
+		}
+	}
 	if batch {
 		respond(w, 200, claims)
 	} else if len(claims) > 0 {
