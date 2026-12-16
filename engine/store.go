@@ -199,10 +199,18 @@ func (s *Store) read(fn func(*State) any) (json.RawMessage, error) {
 }
 
 func (s *Store) readActive(fn func(*State) any) (json.RawMessage, error) {
+	return s.readProjection(false, fn)
+}
+
+func (s *Store) readExecution(fn func(*State) any) (json.RawMessage, error) {
+	return s.readProjection(true, fn)
+}
+
+func (s *Store) readProjection(executionOnly bool, fn func(*State) any) (json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pg != nil {
-		if err := s.refreshPostgres(); err != nil {
+		if err := s.refreshProjection(executionOnly); err != nil {
 			return nil, err
 		}
 	}

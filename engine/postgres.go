@@ -104,10 +104,11 @@ func activeState(state State) State {
 }
 
 type postgresStore struct {
-	db            *sql.DB
-	pollSlots     chan struct{}
-	revision      int64
-	executionOnly bool
+	db               *sql.DB
+	pollSlots        chan struct{}
+	independentSlots chan struct{}
+	revision         int64
+	executionOnly    bool
 }
 
 func openPostgres(connection, importPath string) (*Store, error) {
@@ -118,7 +119,12 @@ func openPostgres(connection, importPath string) (*Store, error) {
 	db.SetMaxOpenConns(postgresPoolSize)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxIdleTime(5 * time.Minute)
-	s := &Store{pg: &postgresStore{db: db, pollSlots: make(chan struct{}, postgresPoolSize/2), revision: -1}, state: emptyState()}
+	pg := &postgresStore{
+		db: db, revision: -1,
+		pollSlots:        make(chan struct{}, postgresPoolSize/2),
+		independentSlots: make(chan struct{}, postgresPoolSize/4),
+	}
+	s := &Store{pg: pg, state: emptyState()}
 	if err = s.initializePostgres(importPath); err != nil {
 		db.Close()
 		return nil, err
@@ -195,13 +201,23 @@ func (s *Store) close() error {
 }
 
 func (s *Store) refreshPostgres() error {
+	return s.refreshProjection(false)
+}
+
+// A full active cache also satisfies an execution-only read. The converse
+// requires reloading workers and schedule history, even at the same revision.
+func (s *Store) refreshProjection(executionOnly bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
 	defer cancel()
 	var revision int64
 	var raw sql.NullString
-	query := `SELECT revision, CASE WHEN revision = $1 THEN NULL ELSE ` + aggregateActiveState + ` END FROM batuta_revision WHERE id=1`
+	aggregate := aggregateActiveState
+	if executionOnly {
+		aggregate = aggregateExecutionState
+	}
+	query := `SELECT revision, CASE WHEN revision = $1 THEN NULL ELSE ` + aggregate + ` END FROM batuta_revision WHERE id=1`
 	cached := s.pg.revision
-	if s.pg.executionOnly {
+	if s.pg.executionOnly && !executionOnly {
 		cached = -1
 	}
 	if err := s.pg.db.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
@@ -219,7 +235,7 @@ func (s *Store) refreshPostgres() error {
 		s.notifyWatchers()
 		s.notifyQueues(previous, state)
 	}
-	s.pg.revision, s.state, s.pg.executionOnly = revision, state, false
+	s.pg.revision, s.state, s.pg.executionOnly = revision, state, executionOnly
 	return nil
 }
 
@@ -253,33 +269,67 @@ func (s *Store) postgresSnapshot() (State, error) {
 	return decodeState([]byte(raw.String))
 }
 
+// Read the data and revision from one MVCC snapshot. Prepare an isolated
+// copy before excluding dispatchers. Never retry a mutation callback: it may
+// produce a response, write an export, or consume an external resource.
+func (s *Store) preparePostgresChange(ctx context.Context, tx *sql.Tx, aggregate string, cached int64) (int64, []byte, State, error) {
+	var revision int64
+	var raw []byte
+	query := "SELECT revision, CASE WHEN revision=$1 THEN NULL ELSE " + aggregate + " END FROM batuta_revision WHERE id=1"
+	if err := tx.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
+		return 0, nil, State{}, err
+	}
+	current := s.state
+	if revision != cached {
+		var err error
+		current, err = decodeState(raw)
+		if err != nil {
+			return 0, nil, State{}, err
+		}
+	}
+	before, err := json.Marshal(current)
+	if err != nil {
+		return 0, nil, State{}, err
+	}
+	next, err := decodeState(before)
+	return revision, before, next, err
+}
+
 func (s *Store) updatePostgresTransaction(timeout time.Duration, aggregate string, fn func(context.Context, *sql.Tx, *State) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	tx, err := s.pg.db.BeginTx(ctx, nil)
+	tx, err := s.pg.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var revision int64
-	if err = tx.QueryRowContext(ctx, `SELECT revision FROM batuta_revision WHERE id=1 FOR UPDATE`).Scan(&revision); err != nil {
-		return err
-	}
 	previous, previousRevision := s.state, s.pg.revision
-	current := previous
 	activeOnly := aggregate != aggregateState
 	executionOnly := aggregate == aggregateExecutionState
-	if !activeOnly || revision != previousRevision || s.pg.executionOnly != executionOnly {
-		var raw sql.NullString
-		if err = tx.QueryRowContext(ctx, `SELECT `+aggregate).Scan(&raw); err != nil {
-			return err
-		}
-		current, err = decodeState([]byte(raw.String))
+	cachedRevision := previousRevision
+	if !activeOnly || s.pg.executionOnly != executionOnly {
+		cachedRevision = -1
+	}
+	observed, before, next, err := s.preparePostgresChange(ctx, tx, aggregate, cachedRevision)
+	if err != nil {
+		return err
+	}
+	var revision int64
+	if err = tx.QueryRowContext(ctx, "SELECT revision FROM batuta_revision WHERE id=1 FOR UPDATE").Scan(&revision); err != nil {
+		return err
+	}
+	if observed != revision {
+		// A peer committed during preparation. Reload under the fence once to
+		// guarantee progress even if the revision is changing continuously.
+		_, before, next, err = s.preparePostgresChange(ctx, tx, aggregate, -1)
 		if err != nil {
 			return err
 		}
 	}
-	before, after, next, err := stateChange(current, func(state *State) error { return fn(ctx, tx, state) })
+	if err = fn(ctx, tx, &next); err != nil {
+		return err
+	}
+	after, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
