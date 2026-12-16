@@ -230,6 +230,15 @@ func (a *api) deleteRuns(w http.ResponseWriter, r *http.Request) error {
 			return problem(400, "ID da execução inválido")
 		}
 	}
+	actor := authenticatedPrincipal(r)
+	if a.store.pg != nil {
+		result, err := a.store.removePostgresRuns(r.Context(), request.IDs, nil, actor, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		respond(w, 200, result)
+		return nil
+	}
 	var result runRemoval
 	if err := a.store.update(func(s *State) error {
 		related, protected := s.runRemovalIndex()
@@ -237,7 +246,7 @@ func (a *api) deleteRuns(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		result, err = removeExportedRuns(s, a.store.retentionDir, authenticatedPrincipal(r), runs, time.Now().UTC())
+		result, err = removeExportedRuns(s, a.store.retentionDir, actor, runs, time.Now().UTC())
 		return err
 	}); err != nil {
 		return err
@@ -247,6 +256,9 @@ func (a *api) deleteRuns(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (store *Store) pruneRuns(cutoff, now time.Time) (runRemoval, error) {
+	if store.pg != nil {
+		return store.removePostgresRuns(context.Background(), nil, &cutoff, principal{Role: "admin", Method: "retention"}, now)
+	}
 	var result runRemoval
 	err := store.update(func(s *State) error {
 		related, protected := s.runRemovalIndex()
