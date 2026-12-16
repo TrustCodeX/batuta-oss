@@ -81,6 +81,9 @@ jobs:
           go -C engine build -o "$RUNNER_TEMP/batuta-test-engine" .
           BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" go -C examples/slack test -race -count=1 ./...
 
+      - name: Test Telegram approvals against the engine
+        run: BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" python3 -B -m unittest discover -s examples/telegram
+
       - name: Check Go SDK and API specification
         run: |
           go -C sdk/go test -race -count=1 ./...

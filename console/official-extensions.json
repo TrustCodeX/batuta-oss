@@ -17,5 +17,24 @@
       "docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0",
       "docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0"
     ]
+  },
+  {
+    "name": "Telegram",
+    "version": "1.0.0",
+    "stage": "Piloto",
+    "description": "Envie uma mensagem para um chat e solicite votos em conversas privadas. Cada pessoa precisa iniciar o bot antes de receber pedidos de aprovação.",
+    "actions": ["Enviar mensagem", "Solicitar aprovação"],
+    "queue": "telegram-send",
+    "setup": [
+      "Crie um bot exclusivo com @BotFather. Cada aprovador deve enviar /start ao bot. Use apenas uma instância e mantenha o bot sem webhook.",
+      "Gere uma credencial para a fila telegram-send sem domínio e use o token em BATUTA_EXTENSION_TOKEN.",
+      "Exporte BATUTA_URL com a origem HTTPS do console e TELEGRAM_BOT_TOKEN com o token do bot. Execute os comandos na raiz do repositório.",
+      "Em Variáveis e secrets, salve TELEGRAM_BOT_TOKEN como secret para cada etapa e credencial. Na etapa de notificação, defina TELEGRAM_CHAT_ID como variável.",
+      "Na aprovação, use o ID numérico do bot como workspace e os IDs numéricos dos usuários como aprovadores. Use examples/telegram/workflow.json como exemplo."
+    ],
+    "commands": [
+      "docker build -t batuta-telegram:pilot examples/telegram",
+      "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN batuta-telegram:pilot"
+    ]
   }
 ]
