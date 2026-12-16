@@ -6,6 +6,21 @@ import (
 	"encoding/json"
 )
 
+// Avoid expanding every task array on histories dominated by independent runs.
+const postgresRemovalLinks = `
+  SELECT run.record_key AS source, ref.id AS target
+  FROM batuta_record AS run
+  CROSS JOIN LATERAL jsonb_array_elements_text(
+    jsonb_build_array(run.payload->>'parentId', run.payload->>'previousId') ||
+    jsonb_path_query_array(run.payload, '$.tasks.*[*].child') ||
+    jsonb_path_query_array(run.payload, '$.tasks.*[*].children[*]')
+  ) AS ref(id)
+  JOIN batuta_record AS destination ON destination.bucket='runs' AND destination.record_key=ref.id
+  WHERE run.bucket='runs' AND run.record_key<>ref.id
+    AND (run.payload ?| ARRAY['parentId','previousId']
+         OR run.payload @? '$.tasks.*[*] ? (exists (@.child) || exists (@.children))')
+`
+
 func populatePostgresDeletionStatus(ctx context.Context, tx *sql.Tx, items []summary) error {
 	terminal := []string{}
 	for _, item := range items {
@@ -19,16 +34,7 @@ func populatePostgresDeletionStatus(ctx context.Context, tx *sql.Tx, items []sum
 		// Ignore missing targets, and consider both ends of every live relation.
 		rows, err := tx.QueryContext(ctx, `
 WITH links AS (
-  SELECT run.record_key AS source, ref.id AS target
-  FROM batuta_record AS run
-  CROSS JOIN LATERAL jsonb_array_elements_text(
-    jsonb_build_array(run.payload->>'parentId', run.payload->>'previousId') ||
-    jsonb_path_query_array(run.payload, '$.tasks.*[*].child') ||
-    jsonb_path_query_array(run.payload, '$.tasks.*[*].children[*]')
-  ) AS ref(id)
-  JOIN batuta_record AS destination ON destination.bucket='runs' AND destination.record_key=ref.id
-  WHERE run.bucket='runs' AND run.record_key<>ref.id
-    AND (run.record_key=ANY($1::text[]) OR ref.id=ANY($1::text[]))
+`+postgresRemovalLinks+`    AND (run.record_key=ANY($1::text[]) OR ref.id=ANY($1::text[]))
 )
 SELECT DISTINCT selected.id FROM links
 JOIN unnest($1::text[]) AS selected(id) ON selected.id IN (links.source, links.target)`, terminal)
