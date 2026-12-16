@@ -137,13 +137,16 @@ func (s *Store) initializePostgres(importPath string) error {
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(712093219)`); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, postgresDDL); err != nil {
+	if _, err = tx.ExecContext(ctx, postgresDDL+historyFunctions); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL+activeDDL); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if err = ensureHistoryIndexes(s.pg.db); err != nil {
 		return err
 	}
 	if importPath == "" {

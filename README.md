@@ -270,6 +270,10 @@ As remoções gravam primeiro um GZIP em `BATUTA_RETENTION_DIR` (no Compose, `/d
 
 `BATUTA_RETENTION_DAYS` controla o prazo das execuções encerradas. Com `0`, a remoção é manual. Guarde o volume ou sua cópia protegida junto com o backup PostgreSQL.
 
+No PostgreSQL, cada réplica inicia a retenção após um minuto. Apenas uma por vez prepara um lote de até 100 execuções. Se o lote encher e a escrita durar menos de 250 ms, a réplica espera cinco segundos e tenta outro lote, até cinco por rodada. Depois aguarda uma hora. Famílias com mais de 100 integrantes permanecem no histórico.
+
+A exportação ocorre antes do bloqueio de escrita. O motor confere novamente o conteúdo, os vínculos e as agendas sob o bloqueio. Se algo invalidar a seleção, a operação é cancelada. Os logs de cada lote mostram a duração, o tempo sob bloqueio e o atraso da execução mais antiga removida em relação ao prazo. A contagem de vencidas inclui as protegidas e indica `100+` acima de 100, com a data da atualização mais antiga. A primeira inicialização após a atualização pode demorar enquanto o PostgreSQL cria os índices de histórico de forma concorrente.
+
 ## Compatibilidade com Conductor
 
 O [exemplo de prontidão HTTP](examples/http-readiness.json) mostra como resumir a resposta de um serviço e encerrar a execução quando ele retorna HTTP 503. Troque o endereço de exemplo pelo serviço da sua instalação.

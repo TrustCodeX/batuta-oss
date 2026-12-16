@@ -18,12 +18,12 @@ func millisSQL(field string) string {
 var workflowColumns = map[string]string{
 	"workflowId":            `record_key COLLATE "C"`,
 	"workflowType":          `(payload#>>'{definition,name}') COLLATE "C"`,
-	"status":                `(CASE payload->>'status' WHEN 'CANCELED' THEN 'TERMINATED' ELSE payload->>'status' END) COLLATE "C"`,
+	"status":                compatibleStatus,
 	"version":               `(payload#>>'{definition,version}')::int`,
 	"priority":              `coalesce((payload->>'priority')::int,0)`,
 	"reasonForIncompletion": `coalesce(payload->>'reasonForIncompletion','') COLLATE "C"`,
 	"correlationId":         `coalesce(payload->>'correlationId','') COLLATE "C"`,
-	"startTime":             millisSQL("createdAt"),
+	"startTime":             startOrder,
 	"updateTime":            millisSQL("updatedAt"),
 	"endTime":               `CASE WHEN payload->>'status' IN ` + terminalSQL + ` THEN ` + millisSQL("updatedAt") + ` END`,
 }

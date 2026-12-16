@@ -39,6 +39,9 @@ func TestPostgresCompatibleSearchParity(t *testing.T) {
 					run.Definition.Name = "other"
 				}
 				run.Created = time.Date(2026, 1, 1, 0, 0, 0, 999999-i, time.UTC)
+				if i == 1 {
+					run.Created = run.Created.In(time.FixedZone("offset", -3*3600))
+				}
 				run.Updated = run.Created.Add(time.Duration(i) * time.Second)
 				s.Runs[run.ID] = run
 			}
