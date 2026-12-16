@@ -7,6 +7,7 @@ import (
 )
 
 type pendingDecision struct {
+	External bool       `json:"external,omitempty"`
 	TaskID   string     `json:"taskId"`
 	RunID    string     `json:"runId"`
 	Workflow string     `json:"workflow"`
@@ -45,7 +46,7 @@ func (a *api) humanInbox(w http.ResponseWriter, r *http.Request) error {
 					(kind != "" && task.Type != kind) {
 					continue
 				}
-				items = append(items, pendingDecision{TaskID: task.ID, RunID: run.ID, Workflow: run.Definition.Name,
+				items = append(items, pendingDecision{External: task.Approval != nil, TaskID: task.ID, RunID: run.ID, Workflow: run.Definition.Name,
 					Version: run.Definition.Version, Ref: task.Ref, Type: task.Type, Attempt: task.Attempt,
 					Priority: run.Priority + step.Priority, Created: task.Created, Deadline: task.Deadline})
 			}

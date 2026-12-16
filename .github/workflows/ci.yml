@@ -76,6 +76,11 @@ jobs:
           go -C examples/jetstream vet ./...
           python3 tests/jetstream-recovery.py
 
+      - name: Test Slack extension over HTTP and gRPC with a local Slack stub
+        run: |
+          go -C engine build -o "$RUNNER_TEMP/batuta-test-engine" .
+          BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" go -C examples/slack test -race -count=1 ./...
+
       - name: Check Go SDK and API specification
         run: |
           go -C sdk/go test -race -count=1 ./...
@@ -131,6 +136,7 @@ jobs:
           node tests/console-smoke.mjs
           node tests/operations-smoke.mjs
           node tests/visual-workflow-smoke.mjs
+          node tests/extensions-smoke.mjs
           BATUTA_SMOKE_ARCHIVE=true BATUTA_SMOKE_QUEUE_PAUSE=true BATUTA_SMOKE_REPLAY=true node tests/recovery-smoke.mjs
           BATUTA_SMOKE_ARCHIVE=true node tests/conductor-smoke.mjs
           node tests/responsive-smoke.mjs

@@ -6,7 +6,7 @@ ARG BATUTA_VERSION=dev
 ARG BATUTA_REVISION=unknown
 LABEL org.opencontainers.image.version=$BATUTA_VERSION org.opencontainers.image.revision=$BATUTA_REVISION
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY index.html /usr/share/nginx/html/index.html
+COPY index.html official-extensions.json /usr/share/nginx/html/
 COPY app.js flow.js builder.js fields.js management.js style.css /tmp/batuta-assets/
 RUN set -eu; \
     sed -i -e '/^user /d' -E -e 's|^[[:space:]]*pid[[:space:]]+[^;]+;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf; \

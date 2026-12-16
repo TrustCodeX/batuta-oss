@@ -241,12 +241,13 @@ SELECT q.task_id, q.run_id, q.ref, r.payload
 FROM batuta_worker_queue q
 JOIN batuta_record r ON r.bucket='runs' AND r.record_key=q.run_id
 WHERE q.queue=$1 AND q.domain=$2 AND q.ready_at <= $4 AND (q.kind='WORKER' OR $3)
+  AND coalesce(r.payload->'tasks'->q.ref->-1->>'workerCredentialId', $6::text) = $6
 ORDER BY q.priority DESC, q.ready_at, q.task_id
 LIMIT $5 FOR UPDATE OF r SKIP LOCKED
 `
 
 func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Time) ([]*Claim, error) {
-	rows, err := tx.QueryContext(ctx, postgresClaimCandidates, p.queue, p.domain, p.allowAgent(), now, p.count)
+	rows, err := tx.QueryContext(ctx, postgresClaimCandidates, p.queue, p.domain, p.allowAgent(), now, p.count, p.caller.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -278,6 +279,9 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 		}
 		for _, step := range run.Definition.Steps {
 			if step.ID == ref {
+				if step.Extension != nil && step.Extension.Credential != p.caller.ID {
+					break
+				}
 				t.CredentialID = p.caller.ID
 				claims = append(claims, claimWorkerTask(candidate{run, t, step}, p.worker, p.legacy, now))
 				runs[runID] = run

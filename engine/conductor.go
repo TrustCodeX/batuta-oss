@@ -554,6 +554,9 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 		}
 		now := time.Now().UTC()
 		actor := authenticatedPrincipal(r)
+		if t.Approval != nil {
+			return problem(403, "decisão reservada à extensão")
+		}
 		if actor.Role == approvalClientRole {
 			if t.Type != "HUMAN" || !s.allowsRun(actor, run) {
 				return problem(404, "tarefa não encontrada")

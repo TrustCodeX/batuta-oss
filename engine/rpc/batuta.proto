@@ -5,7 +5,19 @@ option go_package = "trustcode.me/batuta/engine/rpc";
 import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
 
+message SettingsRequest {
+  string task_id = 1;
+  string lease = 2;
+}
+
+message SettingsResponse {
+  map<string, string> env = 1;
+  map<string, string> secrets = 2;
+}
+
 service Workers {
+  rpc Extension(ExtensionRequest) returns (ExtensionResponse);
+  rpc ResolveSettings(SettingsRequest) returns (SettingsResponse);
   rpc Poll(PollRequest) returns (PollResponse);
   rpc Heartbeat(TaskUpdate) returns (google.protobuf.Empty);
   rpc AppendLog(TaskUpdate) returns (google.protobuf.Empty);
@@ -61,4 +73,43 @@ message StartRequest {
 
 message WorkflowRequest {
   string run_id = 1;
+}
+
+// The manifest is immutable for the lifetime of an installation credential.
+message ExtensionManifest {
+  string id = 1;
+  string name = 2;
+  string version = 3;
+  repeated ExtensionAction actions = 4;
+}
+message ExtensionAction {
+  string id = 1;
+  string label = 2;
+  string type = 3;
+  string queue = 4;
+  repeated ExtensionField fields = 5;
+}
+message ExtensionField {
+  string key = 1;
+  string label = 2;
+  bool required = 3;
+}
+message ExtensionRequest {
+  string op = 1; // register (also heartbeat), claim, delivered, vote
+  ExtensionManifest manifest = 2;
+  string task = 3;
+  string recipient = 4;
+  string workspace = 5;
+  string decision = 6;
+  string receipt = 7;
+}
+message ExtensionResponse {
+  string task = 1;
+  string recipient = 2;
+  string workspace = 3;
+  string receipt = 4;
+  string action = 5;
+  google.protobuf.Struct input = 6;
+  SettingsResponse settings = 7;
+  string outcome = 8;
 }

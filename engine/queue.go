@@ -31,6 +31,9 @@ type candidate struct {
 }
 
 func (s *State) pollBatch(queue, domain, worker string, count int, legacy, allowAgent bool, now time.Time) ([]*Claim, time.Time) {
+	return s.pollFor(queue, domain, worker, count, legacy, allowAgent, now, "")
+}
+func (s *State) pollFor(queue, domain, worker string, count int, legacy, allowAgent bool, now time.Time, credential string) ([]*Claim, time.Time) {
 	s.tick(now)
 	key := queueKey(queue, domain)
 	workerKey := key + "/" + worker
@@ -55,6 +58,9 @@ func (s *State) pollBatch(queue, domain, worker string, count int, legacy, allow
 			}
 			if leaseActive(t, run, step, now) {
 				running++
+			}
+			if step.Extension != nil && step.Extension.Credential != credential {
+				continue
 			}
 			if t.workerCanClaim(allowAgent) && run.Status == "RUNNING" && t.Domain == domain && t.Status == "QUEUED" {
 				if !now.Before(t.Ready) {
@@ -222,7 +228,7 @@ func (a *api) pollState(ctx context.Context, queue, domain, worker string, count
 			if err := s.permitWorkerQueue(caller, queue, domain, now); err != nil {
 				return err
 			}
-			claims, readyAt = s.pollBatch(queue, domain, worker, count, legacy, allowAgent, now)
+			claims, readyAt = s.pollFor(queue, domain, worker, count, legacy, allowAgent, now, caller.ID)
 			for _, claim := range claims {
 				claim.Task.CredentialID = caller.ID
 			}

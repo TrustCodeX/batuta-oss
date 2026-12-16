@@ -213,6 +213,9 @@ func signalEligible(t *Task, now time.Time) bool {
 }
 
 func (s *State) signalTask(run *Run, t *Task, step Step, target string, output Object, reason string, now time.Time) error {
+	if t != nil && t.Approval != nil {
+		return problem(403, "decisão reservada à extensão")
+	}
 	if run.Status != "RUNNING" || !signalEligible(t, now) {
 		return problem(409, "tarefa não está aguardando um sinal")
 	}

@@ -46,6 +46,12 @@ func (r *Run) note(now time.Time, message string) {
 
 func (r *Run) add(step Step, now, ready time.Time) *Task {
 	t := &Task{ID: newID(), Ref: step.ID, Type: step.Type, Queue: step.Queue, Status: "QUEUED", Attempt: len(r.Tasks[step.ID]) + 1, Input: resolveWith(step.Input, r.resolvePath).(Object), Created: now, Ready: ready}
+	if step.Extension != nil && step.Type == "WORKER" {
+		t.CredentialID = step.Extension.Credential
+	}
+	if step.Extension != nil && step.Type == "HUMAN" {
+		t.Approval = &approvalState{}
+	}
 	if override := r.Overrides[step.ID]; override != nil {
 		t.Input = cloneObject(t.Input)
 		for k, v := range override {

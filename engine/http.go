@@ -210,6 +210,12 @@ func (a *api) router() http.Handler {
 		{"GET /api/human-tasks", a.humanInbox},
 		{"POST /api/tasks/{id}/resolve", a.resolveHuman},
 		{"GET /api/workers", a.workers},
+		{"GET /api/extensions", a.extensions},
+		{"POST /api/worker/extension", a.extensionHTTP},
+		{"GET /api/settings", a.listSettings},
+		{"PUT /api/settings/{name}", a.putSetting},
+		{"DELETE /api/settings/id/{id}", a.deleteSetting},
+		{"POST /api/worker/tasks/{id}/settings", a.resolveSettingsHTTP},
 		{"GET /api/worker-credentials", a.workerCredentials},
 		{"POST /api/worker-credentials", a.createWorkerCredential},
 		{"GET /api/worker-credentials/{id}", a.getWorkerCredential},
@@ -702,6 +708,9 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 			return problem(404, "tarefa não encontrada")
 		}
 		now := time.Now().UTC()
+		if task.Approval != nil {
+			return problem(403, "decisão reservada à extensão")
+		}
 		if (task.Type != "HUMAN" && task.Type != "YIELD") || task.Status != "WAITING" || run.Status != "RUNNING" || (task.Deadline != nil && !now.Before(*task.Deadline)) {
 			return problem(409, "tarefa não está aguardando decisão")
 		}

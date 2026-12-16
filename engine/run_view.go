@@ -46,6 +46,9 @@ func executionTerminal(status string) bool {
 
 func taskForConsole(task *Task) *Task {
 	clean := *task
+	if task.Approval != nil {
+		clean.Approval = &approvalState{Votes: task.Approval.Votes}
+	}
 	clean.Lease, clean.Receipt, clean.CredentialID = "", "", ""
 	return &clean
 }
@@ -83,7 +86,7 @@ func graphDefinition(d Definition) Definition {
 	view := Definition{Name: d.Name, Version: d.Version, Description: d.Description, Layout: d.Layout,
 		Restartable: d.Restartable, Steps: make([]Step, len(d.Steps))}
 	for i, step := range d.Steps {
-		node := Step{ID: step.ID, Type: step.Type, Queue: step.Queue, Signal: step.Signal, Event: step.Event,
+		node := Step{ID: step.ID, Type: step.Type, Extension: step.Extension, Queue: step.Queue, Signal: step.Signal, Event: step.Event,
 			Seconds: step.Seconds, Workflow: step.Workflow, After: step.After, AfterAny: step.AfterAny}
 		var keys []string
 		switch step.Type {

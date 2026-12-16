@@ -1,0 +1,14 @@
+display_information:
+  name: Batuta Approvals
+features:
+  bot_user:
+    display_name: Batuta
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+settings:
+  socket_mode_enabled: true
+  interactivity:
+    is_enabled: true

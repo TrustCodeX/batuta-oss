@@ -1,0 +1,8 @@
+**
+!engine/go.mod
+!engine/go.sum
+!engine/rpc/*.go
+!examples/slack/go.mod
+!examples/slack/go.sum
+!examples/slack/main.go
+!examples/slack/extension.go

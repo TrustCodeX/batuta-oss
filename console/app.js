@@ -54,7 +54,7 @@ const workflowRunsLink = name => "#/runs?" + new URLSearchParams({ workflow: nam
 const definitionLink = d => "#/workflows/" + segment(d.name) + "/" + Number(d.version);
 const projectLink = id => "#/projects/" + segment(id);
 const builderLink = d => d ? "#/workflows/edit/" + segment(d.name) + "/" + Number(d.version) : "#/workflows/new";
-const editorUI = () => ({ escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
+const editorUI = extensions => ({ extensions, escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
 const writeButton = (label, action, type) => isAdmin() ? button(label, action, type) : "";
 const button = (label, action, type = "") => '<button class="button ' + type + '" data-action="' + action + '" type="button">' + label + '</button>';
 const empty = (title, description = "") => '<div class="empty"><strong>' + title + '</strong>' + (description ? '<p>' + description + '</p>' : "") + '</div>';
@@ -435,6 +435,7 @@ const flowPortLabel = (selector, port) =>
   port === "continue" ? "Continuação" : port === -1 ? "Padrão" : selector.cases[port] || "Texto vazio";
 
 function flowNodeDetail(step, task) {
+  if (step.extension) return step.extension.id + " · " + step.extension.action + " · v" + step.extension.version;
   switch (step.type) {
     case "HUMAN": return "Aprovação manual";
     case "DECISION_JOIN": return {require_agreement: "Exige concordância", human_overrides: "Decisão humana prevalece",
@@ -955,7 +956,7 @@ async function runs(root, workflowName) {
 }
 
 function taskDetail(t, run) {
-  const resolve = ["HUMAN", "YIELD"].includes(t.type) && t.status === "WAITING" ? button("Registrar decisão", "resolve-task", "primary") : "";
+  const resolve = !t.approval && ["HUMAN", "YIELD"].includes(t.type) && t.status === "WAITING" ? button("Registrar decisão", "resolve-task", "primary") : "";
   const terminal = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED"].includes(run.status);
   const settled = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED", "SKIPPED"].includes(t.status);
   const payloadLinks = [...findPayloads(t.input), ...findPayloads(t.output)].filter((id, index, all) => all.indexOf(id) === index);
@@ -967,7 +968,8 @@ function taskDetail(t, run) {
     [decisionKind[t.decision.kind], decisionOutcome[t.decision.outcome], t.decision.actor].filter(Boolean).map(escape).join(" · ") + '</p>' : "";
   return '<div class="row"><small>Tentativa ' + t.attempt + '</small>' + badge(t.status) + '</div><p class="dim">' +
     [t.type, t.queue, t.worker, date(t.startedAt || t.readyAt)].filter(Boolean).map(escape).join(" · ") + '</p>' +
-    decision + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
+    decision + (t.approval ? '<h3>Votos pela extensão</h3>' + (Object.entries(t.approval.votes || {}).map(([id, vote]) =>
+      '<p>' + escape(id) + ' · ' + escape(decisionOutcome[vote]) + '</p>').join("") || '<p class="dim">Aguardando votos</p>') : "") + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
     '<div><h3>Entrada</h3>' + pre(t.input) + '</div><div><h3>Saída</h3>' +
     (t.output == null ? '<p class="dim">' + (settled ? 'Sem saída registrada.' : 'Ainda sem saída.') + '</p>' : pre(t.output)) + '</div>' +
     (t.child ? '<a class="text-link" href="' + runLink(t.child) + '">Abrir subworkflow</a>' : "") +
@@ -1535,7 +1537,7 @@ async function decisions(root) {
         '<br><small>' + (item.type === "HUMAN" ? "Aprovação humana" : "Retomada manual") + '</small>',
       escape(item.workflow) + ' · v' + item.version,
       date(item.createdAt), date(item.deadline), item.priority,
-      writeButton("Registrar decisão", "decision-" + index),
+      item.external ? "Pela extensão" : writeButton("Registrar decisão", "decision-" + index),
     ]), empty("Nenhuma etapa aguardando decisão"));
     items.forEach((item, index) => action(target, "decision-" + index, () => humanDecision(item.taskId, refresh)));
   });
@@ -2003,16 +2005,16 @@ async function route() {
       case "projects": await projectsView(root, name); break;
       case "workflows":
         if (name === "new" && (!second || second === "project" && third) && isAdmin()) {
-          const projects = await api("/api/projects");
+          const [projects, extensions] = await Promise.all([api("/api/projects"), api("/api/extensions")]);
           if (third && !projects.some(project => project.id === third)) throw new Error("Projeto não encontrado.");
-          if (root.isConnected) showBuilder(root, null, editorUI(), undefined, projects, third || "");
+          if (root.isConnected) showBuilder(root, null, editorUI(extensions), undefined, projects, third || "");
         } else if (name === "edit" && third && isAdmin()) {
-          const [existing, versions, projects] = await Promise.all([
+          const [existing, versions, projects, extensions] = await Promise.all([
             api(workflowPath({ name: second, version: third })),
             api("/api/workflows/" + segment(second) + "/versions").catch(() => null),
-            api("/api/projects"),
+            api("/api/projects"), api("/api/extensions"),
           ]);
-          if (root.isConnected) showBuilder(root, existing, editorUI(), versions?.nextVersion ?? ((versions?.items?.[0]?.version ?? existing.version) + 1),
+          if (root.isConnected) showBuilder(root, existing, editorUI(extensions), versions?.nextVersion ?? ((versions?.items?.[0]?.version ?? existing.version) + 1),
             projects, workflowProject(projects, second)?.id || "");
         } else await (name ? workflow(root, name, second) : workflows(root));
         break;

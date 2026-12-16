@@ -3,6 +3,9 @@ const tabs = {
   tasks: ["Definições de tarefa", "Políticas reutilizáveis para filas e workers."],
   schemas: ["Schemas", "Contratos JSON versionados para entradas e saídas."],
   users: ["Usuários locais", "Contas que acessam o console com senha."],
+  official: ["Extensões oficiais", "Catálogo de extensões mantidas pelo projeto Batuta."],
+  extensions: ["Instalações", "Instalações registradas por credenciais de workers."],
+  settings: ["Variáveis e secrets", "Valores disponíveis para uma etapa e uma credencial de worker."],
   credentials: ["Credenciais de workers", "Limite o acesso de cada worker a filas e domínios."],
   audit: ["Auditoria", "Histórico das operações administrativas."],
   api: ["API", "Rotas, permissões e formatos de resposta."],
@@ -12,7 +15,7 @@ export async function management(root, tab, ui) {
   const { api, announce, action, button, writeButton, date, empty, escape, head, inputField, jsonField, modal, panel, parseJSON, pre, table, route } = ui;
   const visibleTabs = Object.entries(tabs).filter(([name]) => {
     if (name === "users") return ui.isAdmin() && ui.localEnabled;
-    return !["credentials", "audit"].includes(name) || ui.isAdmin();
+    return !["credentials", "settings", "extensions", "official", "audit"].includes(name) || ui.isAdmin();
   });
   const active = visibleTabs.some(([name]) => name === tab) ? tab : "schedules";
   const [title, description] = tabs[active];
@@ -24,6 +27,42 @@ export async function management(root, tab, ui) {
   const view = root.querySelector("#settings-view");
   if (active === "users") {
     await showLocalUsers(view, ui);
+    view.setAttribute("aria-busy", "false");
+    return;
+  }
+  if (active === "official") {
+    const response = await fetch("/official-extensions.json", { credentials: "omit" });
+    if (!response.ok) throw new Error("Não foi possível carregar o catálogo de extensões.");
+    const catalog = await response.json();
+    view.innerHTML = panel(title, '<div class="panel-body stack"><p class="dim">' + escape(description) +
+      ' A lista de instalações inclui também as extensões da comunidade.</p>' +
+      catalog.map(item => '<article class="extension-guide stack"><div class="row"><h3>' + escape(item.name) +
+        '</h3><small>v' + escape(item.version) + '</small><span>' + escape(item.stage) + '</span></div>' +
+        '<p>' + escape(item.description) + '</p><div class="row">' +
+        item.actions.map(label => '<strong>' + escape(label) + '</strong>').join("") +
+        '<small>Fila <code>' + escape(item.queue) + '</code></small></div>' +
+        '<details><summary>Como instalar e configurar</summary><ol>' +
+        item.setup.map(step => '<li>' + escape(step) + '</li>').join("") + '</ol><pre>' +
+        escape(item.commands.join("\n")) + '</pre></details>' +
+        '<div class="row"><a class="button primary" href="#/settings/credentials">Gerenciar credenciais</a>' +
+        '<a class="button" href="#/settings/settings">Variáveis e secrets</a></div></article>').join("") + '</div>',
+      '<a class="button" href="#/settings/extensions">Ver instalações</a>');
+    view.setAttribute("aria-busy", "false");
+    return;
+  }
+  if (active === "extensions") {
+    const items = await api("/api/extensions");
+    view.innerHTML = panel("Extensões instaladas", table(["Extensão", "Credencial", "Ações", "Último contato", "Estado"],
+      items.map(({ manifest, name, online, seen }) => [
+        escape(manifest.name + " · " + manifest.version), escape(name),
+        manifest.actions.map(a => escape(a.label)).join("<br>"), date(seen), online ? "Conectada" : "Sem contato",
+      ]), empty("Nenhuma extensão registrada")),
+      '<a class="button" href="#/settings/credentials">Gerenciar credenciais</a>');
+    view.setAttribute("aria-busy", "false");
+    return;
+  }
+  if (active === "settings") {
+    await showSettings(view, ui);
     view.setAttribute("aria-busy", "false");
     return;
   }
@@ -412,5 +451,60 @@ async function showAudit(view, ui) {
     offset = 0;
     load().catch(error => ui.announce(error.message));
   });
+  await load();
+}
+
+async function showSettings(view, ui) {
+  const { api, action, button, date, empty, escape, inputField, modal, panel, table } = ui;
+  const endpoint = "/api/settings";
+  const credentials = [];
+  for (;;) {
+    const page = await api("/api/worker-credentials?status=active&limit=200&offset=" + credentials.length);
+    credentials.push(...page.items);
+    if (!page.items.length || credentials.length >= page.total) break;
+  }
+  function edit(kind, item) {
+    const secret = kind === "secret";
+    const title = (item ? "Alterar " : "Adicionar ") + (secret ? "secret" : "variável");
+    const fields = item ? '<p>' + escape(item.name + " · " + item.workflow + " / " + item.step) + '</p>' :
+      inputField("name", "Nome", "", 'required pattern="[A-Z_][A-Z0-9_]{0,79}" placeholder="SLACK_CHANNEL"') +
+      inputField("workflow", "Workflow", "", "required") +
+      inputField("step", "ID da etapa", "", "required") +
+      '<label>Credencial do worker<select name="credential" required><option value="">Selecione…</option>' +
+      credentials.map(c => '<option value="' + escape(c.id) + '">' + escape(c.name) + '</option>').join("") + '</select></label>';
+    const form = modal(title, fields +
+      inputField("value", item ? "Novo valor" : "Valor", item?.value || "", secret ?
+        'type="password" autocomplete="new-password" required' : "required") +
+      (secret ? '<small>O valor será entregue ao worker autorizado. Depois de salvar, só será possível substituí-lo.</small>' : ""),
+      "Salvar", async data => {
+        const { name, workflow, step, credential } = item || Object.fromEntries(data);
+        await api(endpoint + "/" + encodeURIComponent(name), "PUT", { workflow, step, credential, kind, value: data.get("value") });
+      }, load);
+    form.closest("dialog").addEventListener("close", () => { form.elements.value.value = ""; }, { once: true });
+  }
+  async function load() {
+    const { items, secretsEnabled } = await api(endpoint);
+    if (!view.isConnected) return;
+    const rows = items.map((v, i) => {
+      const c = credentials.find(c => c.id === v.credential);
+      return [escape(v.name), v.kind === "secret" ? "Secret" : "Variável", escape(v.workflow + " / " + v.step),
+        escape(c?.name || "Inativa"), v.kind === "secret" ? "••••••" : escape(v.value), date(v.updatedAt),
+        (c && (secretsEnabled || v.kind === "env") ? button("Alterar", "edit-" + i) : "") + button("Excluir", "delete-" + i, "danger")];
+    });
+    view.innerHTML = panel("Variáveis e secrets",
+      (!credentials.length ? '<p><a href="#/settings/credentials">Crie uma credencial de worker</a> para adicionar valores.</p>' : "") +
+      (!secretsEnabled ? '<p>Configure BATUTA_SETTINGS_KEY no motor para habilitar secrets.</p>' : "") +
+      '<p>O acesso vale para todas as versões do workflow com o mesmo ID de etapa. Variáveis ficam visíveis para administradores.</p>' +
+      table(["Nome", "Tipo", "Workflow / etapa", "Credencial", "Valor", "Atualização", "Ações"], rows, empty("Nenhum valor cadastrado")),
+      credentials.length ? '<div class="row">' + button("+ Variável", "env") +
+        (secretsEnabled ? button("+ Secret", "secret", "primary") : "") + '</div>' : "");
+    action(view, "env", () => edit("env"));
+    action(view, "secret", () => edit("secret"));
+    items.forEach((v, i) => {
+      action(view, "edit-" + i, () => edit(v.kind, v));
+      action(view, "delete-" + i, () => modal("Excluir configuração", '<p>Excluir ' + escape(v.name + " de " + v.workflow + " / " + v.step) + '?</p>',
+        "Confirmar exclusão", () => api(endpoint + "/id/" + v.id, "DELETE"), load));
+    });
+  }
   await load();
 }
