@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "id": "notify", "type": "WORKER", "queue": "ework-send",
+      "extension": {"id": "ework", "version": "1.0.0", "action": "send", "credential": "EWORK_CREDENTIAL"},
+      "input": {"text": "${workflow.input.text}"}
+    },
+    {
+      "id": "approve", "type": "HUMAN", "after": ["notify"], "timeoutSeconds": 1800,
+      "extension": {
+        "policy": "all",
+        "channels": [
+          {"id": "ework", "version": "1.0.0", "action": "approve", "credential": "EWORK_CREDENTIAL", "workspace": "org", "approvers": ["user1"]},
+          {"id": "slack", "version": "1.0.0", "action": "approve", "credential": "SLACK_CREDENTIAL", "workspace": "T012345", "approvers": ["U012345"]},
+          {"id": "telegram", "version": "1.0.0", "action": "approve", "credential": "TELEGRAM_CREDENTIAL", "workspace": "123456789", "approvers": ["987654321"]}
+        ]
+      },
+      "input": {"text": "${workflow.input.text}"}
+    }
+  ],
+  "output": {"decision": "${approve.output.decision}", "actor": "${approve.output.actor}"}
+}

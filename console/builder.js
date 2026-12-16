@@ -181,7 +181,29 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       actions.set(credential + "/" + action.id, { binding, label, ...action });
     }
   }
-  const kind = step => step.extension ? step.extension.credential + "/" + step.extension.action : step.type;
+  const channels = binding => binding.channels || [binding];
+  const channelKey = ch => ch.credential + "/" + ch.action;
+  const kind = step => step.extension ? channelKey(channels(step.extension)[0]) : step.type;
+  const humanActions = [...actions].filter(([, action]) => action.type === "HUMAN");
+  function channelRow(ch, primary = false) {
+    const key = ch ? channelKey(ch) : "";
+    const choices = humanActions.map(([value, action]) => [value, action.label]);
+    if (key && !actions.has(key)) choices.push([key, ch.id + " · indisponível"]);
+    return '<div data-channel class="stack">' + (primary ? "" :
+      '<label>Canal adicional<select name="extChannel">' + options([["", "Selecione a instalação"], ...choices], key) +
+      '</select></label>') +
+      inputField("extWorkspace", "ID do workspace", ch?.workspace) +
+      inputField("extApprovers", "IDs dos aprovadores", ch?.approvers?.join(", ")) +
+      (primary ? "" : '<button type="button" class="button" data-remove-channel>Remover canal</button>') + '</div>';
+  }
+  function extensionFields(keys) {
+    const fields = new Map();
+    for (const key of keys) for (const field of actions.get(key)?.fields || []) {
+      if (!fields.has(field.key) || field.required) fields.set(field.key, field);
+    }
+    return [...fields.values()];
+  }
+  const fieldMarkup = (field, value) => inputField("ext-" + field.key, escape(field.label) + (field.required ? " *" : ""), value ?? "");
   const draft = source ? structuredClone(source) : {
     name: "", version: 1, description: "", steps: [{ id: "iniciar", type: "SET" }], output: {},
   };
@@ -316,7 +338,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       input: readCollection(editor.querySelector('[data-parameters="input"]')),
     };
     if (current.extension && changingType) {
-      for (const field of actions.get(kind(current))?.fields || []) {
+      for (const field of extensionFields([kind(current), ...data.getAll("extChannel")])) {
         next.input[field.key] = data.get("ext-" + field.key);
       }
     }
@@ -324,15 +346,28 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       const action = actions.get(kind(current));
       if (!action) throw new Error("A extensão está indisponível. Selecione outra instalação.");
       next.extension = { ...action.binding };
-      for (const field of action.fields || []) {
+      for (const field of extensionFields([kind(current), ...data.getAll("extChannel")])) {
         const value = data.get("ext-" + field.key);
         if (field.required && !value.trim()) throw new Error("Preencha o campo " + field.label + ".");
         next.input[field.key] = value;
       }
       if (current.type === "WORKER") next.queue = action.queue;
       else {
-        next.extension.workspace = data.get("extWorkspace").trim();
-        next.extension.approvers = data.get("extApprovers").split(/[,\s]+/).filter(Boolean);
+        const keys = [kind(current), ...data.getAll("extChannel")];
+        const workspaces = data.getAll("extWorkspace");
+        const users = data.getAll("extApprovers");
+        const groups = keys.map((key, i) => {
+          const channel = actions.get(key);
+          if (channel?.type !== "HUMAN") throw new Error("Selecione uma ação de aprovação para cada canal.");
+          const workspace = workspaces[i].trim();
+          const approvers = users[i].split(/[,\s]+/).filter(Boolean);
+          if (!workspace || !approvers.length) throw new Error("Informe o workspace e os aprovadores de cada canal.");
+          return { ...channel.binding, workspace, approvers };
+        });
+        const voters = groups.flatMap(ch => ch.approvers.map(id => [ch.id, ch.workspace, id].join("/")));
+        if (new Set(voters).size !== voters.length) throw new Error("Aprovador repetido na mesma extensão e workspace.");
+        if (voters.length > 50) throw new Error("Use até 50 aprovadores no total.");
+        next.extension = groups.length === 1 ? groups[0] : { channels: groups };
         next.extension.policy = data.get("extPolicy");
       }
     }
@@ -521,17 +556,18 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     const choices = [...types.map(type => [type, type]), ...Array.from(actions, ([key, item]) => [key, item.label])];
     if (step.extension && !selected) choices.push([kind(step), step.extension.id + " · instalação indisponível"]);
     const otherInputs = { ...step.input };
-    const fields = (selected?.fields || []).map(field => {
+    const fields = extensionFields(step.extension ? channels(step.extension).map(channelKey) : []).map(field => {
       delete otherInputs[field.key];
-      return inputField("ext-" + field.key, escape(field.label) + (field.required ? " *" : ""), step.input?.[field.key] ?? "");
+      return fieldMarkup(field, step.input?.[field.key]);
     }).join("");
     const approval = selected?.type === "HUMAN" ?
-      inputField("extWorkspace", "ID do workspace", step.extension.workspace, 'placeholder="T012345"') +
-      inputField("extApprovers", "IDs dos aprovadores", step.extension.approvers?.join(", "), 'placeholder="U012345, U067890"') +
+      '<div data-channels class="stack">' + channels(step.extension).map((ch, i) => channelRow(ch, i === 0)).join("") +
+      '</div><button type="button" class="button" data-add-channel>Adicionar canal</button>' +
+      '<small>Separe os IDs por vírgula. Todos os canais compartilham a entrada, o prazo e a votação. Use uma conta por pessoa, até 50 no total.</small>' +
       '<label>Política de aprovação<select name="extPolicy">' + options([["all", "Todos"], ["any", "Qualquer um"], ["majority", "Maioria absoluta"]], step.extension.policy || "all") +
-      '</select></label><small>Separe os IDs por vírgula. A decisão exige um prazo em segundos.</small>' : "";
+      '</select></label><small>A maioria exige mais da metade de todos os aprovadores. Informe o prazo em segundos.</small>' : "";
     const settings = step.extension ? '<fieldset class="param-container stack"><legend>' + escape(selected?.label || "Extensão indisponível") +
-      '</legend>' + fields + approval + '<a href="#/settings/settings" target="_blank" rel="noopener">Configurar variáveis e secrets ↗</a></fieldset>' : step.type === "EVENT" ? eventPicker : '<div class="split">' +
+      '</legend><div data-extension-fields class="stack">' + fields + '</div>' + approval + '<a href="#/settings/settings" target="_blank" rel="noopener">Configurar variáveis e secrets ↗</a></fieldset>' : step.type === "EVENT" ? eventPicker : '<div class="split">' +
       (typeFields[step.type] || []).map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>';
     stepRoot.innerHTML = panel("Configurar etapa", '<form class="panel-body stack">' +
       '<div class="split">' + inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
@@ -554,6 +590,27 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       (step.mergeOutputs ? " checked" : "") + '> Combinar saídas</label>' +
       parameterFields("options", "Campos específicos do tipo", extra, escape) + '</div></details>' +
       '<div class="row">' + button("Atualizar grafo", "graph") + button("Remover etapa", "remove", "danger") + '</div></form>');
+    const list = stepRoot.querySelector("[data-channels]");
+    if (list) {
+      const fieldBox = stepRoot.querySelector("[data-extension-fields]");
+      const values = new Map(Object.entries(step.input || {}));
+      const refreshFields = () => {
+        for (const input of fieldBox.querySelectorAll("input")) values.set(input.name.slice(4), input.value);
+        const keys = [kind(step), ...new FormData(stepRoot.querySelector("form")).getAll("extChannel")];
+        fieldBox.innerHTML = extensionFields(keys).map(field => fieldMarkup(field, values.get(field.key))).join("");
+      };
+      stepRoot.querySelector("[data-add-channel]").onclick = () => {
+        list.insertAdjacentHTML("beforeend", channelRow());
+        list.lastElementChild.querySelector("select").focus();
+      };
+      list.onchange = event => { if (event.target.name === "extChannel") refreshFields(); };
+      list.onclick = event => {
+        if (event.target.matches("[data-remove-channel]")) {
+          event.target.closest("[data-channel]").remove();
+          refreshFields();
+        }
+      };
+    }
     const picker = stepRoot.querySelector("[data-webhook-picker]");
     if (picker) bindWebhookEvents(picker, loadWebhookEvents, escape);
     for (const group of stepRoot.querySelectorAll("[data-dependency-list]")) {
@@ -671,6 +728,9 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       const type = selected?.type || target.value;
       const original = steps[index].type;
       target.value = kind(steps[index]);
+      if (stepRoot.querySelector('[name="extChannel"]')) {
+        throw new Error("Remova os canais adicionais antes de trocar o tipo da etapa.");
+      }
       storeStep(true);
       const step = steps[index];
       if (original === "SWITCH" && caseUsers(step.id).length) throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");

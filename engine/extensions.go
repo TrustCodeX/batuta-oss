@@ -18,14 +18,19 @@ type installation struct {
 	Manifest *rpc.ExtensionManifest `json:"manifest"`
 	Seen     time.Time              `json:"seen"`
 }
-type extensionBinding struct {
-	Credential string   `json:"credential"`
-	ID         string   `json:"id"`
-	Version    string   `json:"version"`
-	Action     string   `json:"action"`
+type extensionChannel struct {
+	Credential string   `json:"credential,omitempty"`
+	ID         string   `json:"id,omitempty"`
+	Version    string   `json:"version,omitempty"`
+	Action     string   `json:"action,omitempty"`
 	Workspace  string   `json:"workspace,omitempty"`
 	Approvers  []string `json:"approvers,omitempty"`
-	Policy     string   `json:"policy,omitempty"`
+}
+
+type extensionBinding struct {
+	extensionChannel
+	Channels []extensionChannel `json:"channels,omitempty"`
+	Policy   string             `json:"policy,omitempty"`
 }
 
 var extensionVersion = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
@@ -92,6 +97,39 @@ func (a *api) extensions(w http.ResponseWriter, r *http.Request) error {
 
 func (s *State) validateExtension(step Step) error {
 	b := step.Extension
+	if b.Channels != nil {
+		if step.Type != "HUMAN" || len(b.Channels) < 2 || b.ID != "" || b.Credential != "" || b.Version != "" || b.Action != "" || b.Workspace != "" || len(b.Approvers) > 0 {
+			return fmt.Errorf("use apenas channels e policy para aprovação em vários canais")
+		}
+	}
+	if step.Type == "HUMAN" {
+		if step.Timeout <= 0 || step.TimeoutPolicy == "ALERT_ONLY" || step.Optional || b.count() < 1 || b.count() > 50 || !slices.Contains([]string{"all", "any", "majority"}, b.Policy) {
+			return fmt.Errorf("informe prazo, 1 a 50 aprovadores e política de aprovação")
+		}
+	}
+	seen := map[string]bool{}
+	for _, ch := range b.targets() {
+		if err := s.validateChannel(step, ch); err != nil {
+			return err
+		}
+		if step.Type != "HUMAN" {
+			continue
+		}
+		if len(ch.Approvers) == 0 || !validName.MatchString(ch.Workspace) {
+			return fmt.Errorf("informe workspace e aprovadores de cada canal")
+		}
+		for _, user := range ch.Approvers {
+			key := ch.actor(user)
+			if !validName.MatchString(user) || seen[key] {
+				return fmt.Errorf("aprovador inválido ou duplicado")
+			}
+			seen[key] = true
+		}
+	}
+	return nil
+}
+
+func (s *State) validateChannel(step Step, b extensionChannel) error {
 	m := s.Extensions[b.Credential].Manifest
 	c := s.WorkerCredentials[b.Credential]
 	if m == nil || b.ID != m.Id || b.Version != m.Version || c.RevokedAt != nil || !time.Now().Before(c.ExpiresAt) {
@@ -115,14 +153,6 @@ func (s *State) validateExtension(step Step) error {
 				return fmt.Errorf("fila incompatível")
 			}
 			return nil
-		}
-		if step.Timeout <= 0 || step.TimeoutPolicy == "ALERT_ONLY" || step.Optional || len(b.Approvers) < 1 || len(b.Approvers) > 50 || !validName.MatchString(b.Workspace) || !slices.Contains([]string{"all", "any", "majority"}, b.Policy) {
-			return fmt.Errorf("informe prazo, workspace, aprovadores e política de aprovação")
-		}
-		for i, id := range b.Approvers {
-			if !validName.MatchString(id) || slices.Contains(b.Approvers[:i], id) {
-				return fmt.Errorf("aprovador inválido ou duplicado")
-			}
 		}
 		return nil
 	}
@@ -187,7 +217,11 @@ func (a *api) extension(ctx context.Context, req *rpc.ExtensionRequest) (*rpc.Ex
 		if t == nil {
 			return problem(409, "aprovação encerrada ou indisponível")
 		}
-		if t.Approval == nil || step.Extension == nil || step.Extension.Credential != caller.ID || req.Workspace != step.Extension.Workspace || !slices.Contains(step.Extension.Approvers, req.Recipient) {
+		if t.Approval == nil || step.Extension == nil {
+			return problem(403, "aprovação fora do escopo")
+		}
+		ch, ok := step.Extension.resolve(caller.ID, req.Workspace, req.Recipient)
+		if !ok {
 			return problem(403, "aprovação fora do escopo")
 		}
 		if run.Status != "RUNNING" || !signalEligible(t, now) || last(run, t.Ref) != t || step.totalExpired(run, now) {
@@ -195,15 +229,16 @@ func (a *api) extension(ctx context.Context, req *rpc.ExtensionRequest) (*rpc.Ex
 		}
 		switch req.Op {
 		case "delivered":
-			d := t.Approval.Deliveries[req.Recipient]
+			key := step.Extension.key(ch, req.Recipient)
+			d := t.Approval.Deliveries[key]
 			if !secretEqual(cookieDigest(req.Receipt), d.Digest) || !now.Before(d.Until) {
 				return problem(409, "reserva inválida")
 			}
 			d.Sent = true
-			t.Approval.Deliveries[req.Recipient] = d
+			t.Approval.Deliveries[key] = d
 			return nil
 		case "vote":
-			return s.vote(run, t, step, req, now, result)
+			return s.vote(run, t, step, ch, req, now, result)
 		default:
 			return problem(400, "operação desconhecida")
 		}

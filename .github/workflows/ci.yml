@@ -84,6 +84,9 @@ jobs:
       - name: Test Telegram approvals against the engine
         run: BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" python3 -B -m unittest discover -s examples/telegram
 
+      - name: Test e-work and mixed approvals against the engine
+        run: BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" python3 -B -m unittest discover -s examples/ework
+
       - name: Check Go SDK and API specification
         run: |
           go -C sdk/go test -race -count=1 ./...

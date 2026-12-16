@@ -36,5 +36,24 @@
       "docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.1",
       "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.1"
     ]
+  },
+  {
+    "name": "e-work",
+    "version": "1.0.0",
+    "stage": "Piloto",
+    "description": "Envie tarefas e receba decisões de caixas com consentimento. Concluir aprova, recusar rejeita e aceitar mantém a votação aberta.",
+    "actions": ["Enviar tarefa", "Solicitar aprovação"],
+    "queue": "ework-send",
+    "setup": [
+      "Crie uma chave do gateway para a organização e obtenha consentimento de cada caixa com visibilidade dos desfechos. Use apenas caixas que você confia para decidir, inclusive quando houver delegação.",
+      "Crie uma credencial de worker exclusiva para ework-send, sem domínio. Exporte BATUTA_EXTENSION_TOKEN e BATUTA_URL com a origem HTTPS do console.",
+      "Exporte EWORK_URL com a origem HTTPS do host, EWORK_GATEWAY_KEY com a chave da organização e EWORK_WORKSPACE com um identificador estável dela.",
+      "No Batuta, defina o secret EWORK_TO com o endereço da relação para enviar tarefas. Para aprovações, defina EWORK_RECIPIENTS como um objeto JSON que associa cada ID ao endereço da relação.",
+      "No editor, use o mesmo workspace e os IDs do objeto. Para compartilhar a votação com outras extensões, escolha Adicionar canal. Mantenha o volume de dados privado e uma instância por instalação."
+    ],
+    "commands": [
+      "docker build -t batuta-ework:pilot examples/ework",
+      "docker run --rm --read-only -v batuta-ework:/data -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e EWORK_URL -e EWORK_GATEWAY_KEY -e EWORK_WORKSPACE batuta-ework:pilot"
+    ]
   }
 ]
