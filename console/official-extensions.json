@@ -33,8 +33,8 @@
       "Na aprovação, use o ID numérico do bot como workspace e os IDs numéricos dos usuários como aprovadores. Use examples/telegram/workflow.json como exemplo."
     ],
     "commands": [
-      "docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.0",
-      "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.0"
+      "docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.1",
+      "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.1"
     ]
   }
 ]

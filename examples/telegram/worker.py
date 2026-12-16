@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -30,7 +31,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def post(url, body, token=None):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json",
+               "User-Agent": "Batuta-Telegram/1.0 (+https://github.com/TrustCodeX/batuta-oss)"}
     if token:
         headers["Authorization"] = "Bearer " + token
     req = Request(url, data=json.dumps(body).encode(), headers=headers)
@@ -186,5 +188,9 @@ if __name__ == "__main__":
     try:
         Worker(os.environ["BATUTA_URL"], os.environ["BATUTA_EXTENSION_TOKEN"],
                os.environ["TELEGRAM_BOT_TOKEN"]).serve()
+    except HTTPError as error:
+        # Avoid printing the Telegram bot token embedded in the request URL.
+        service = "Telegram" if urlsplit(error.url).hostname == "api.telegram.org" else "Batuta"
+        raise SystemExit(f"{service} returned HTTP {error.code} during startup") from None
     except Exception as error:
         raise SystemExit("Check bot, webhook and Batuta configuration (" + type(error).__name__ + ")") from None

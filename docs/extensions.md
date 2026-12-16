@@ -119,6 +119,6 @@ The claim response includes the run ID, workflow, version, step, attempt, deadli
 3. Replace both credential placeholders with the installation credential ID. Use the numeric bot ID from `getMe` as workspace and user IDs as approvers. Save the same `TELEGRAM_BOT_TOKEN` as a secret for each step and credential. Add `TELEGRAM_CHAT_ID` as an environment variable on notify only. Publish and start with `{"input":{"text":"Approve this operation?"}}`. Only participants in their own private chat can vote.
 
 ```sh
-docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.0
-docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.0
+docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.1
+docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.1
 ```
