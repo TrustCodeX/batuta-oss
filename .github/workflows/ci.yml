@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
         env:
           POSTGRES_USER: batuta
           POSTGRES_PASSWORD: fixture
@@ -37,7 +37,16 @@ jobs:
           cache-dependency-path: engine/go.sum
 
       - name: Start disposable JetStream
-        run: docker run --rm -d --name batuta-nats-ci -p 127.0.0.1:14225:4222 nats:2.11-alpine -js
+        run: |
+          set -euo pipefail
+          # Keep the standalone recovery test on the exact same local images.
+          nats=mirror.gcr.io/library/nats:2.11-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
+          pg=mirror.gcr.io/library/postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+          docker pull "$nats"
+          docker tag "$nats" nats:2.11-alpine
+          docker pull "$pg"
+          docker tag "$pg" postgres:17-alpine
+          docker run --rm -d --name batuta-nats-ci -p 127.0.0.1:14225:4222 nats:2.11-alpine -js
 
       - name: Start disposable Kafka
         run: |
@@ -129,7 +138,8 @@ jobs:
 
       - name: Build and start Batuta
         run: |
-          docker compose up --build -d
+          docker compose build --build-arg REGISTRY=mirror.gcr.io
+          docker compose up --no-build -d
           for _ in {1..30}; do
             if curl -fsS "$BATUTA_URL/api/health" > /dev/null; then exit 0; fi
             sleep 1
