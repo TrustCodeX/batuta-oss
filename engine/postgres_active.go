@@ -55,6 +55,19 @@ BEGIN
    INSERT INTO batuta_audit_size SELECT 1,count(*) FROM batuta_record WHERE bucket='audit';
  END IF;
 END
+$$;
+
+-- Keep the serial publication step to one round trip. VOLATILE gives each
+-- statement a fresh snapshot under READ COMMITTED, so eviction observes the
+-- previous publisher even when the revision UPDATE had to wait.
+CREATE OR REPLACE FUNCTION batuta_publish_audit(integer,jsonb)
+RETURNS void LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+ UPDATE batuta_revision SET revision=revision+1 WHERE id=1;
+ ` + trimAudit + `;
+ INSERT INTO batuta_record(bucket,record_key,payload)
+ SELECT 'audit',key,value FROM jsonb_each($2);
+END
 $$;`
 
 func independent(d Definition) bool {
@@ -62,7 +75,7 @@ func independent(d Definition) bool {
 		return false
 	}
 	for _, step := range d.Steps {
-		if step.Type != "WORKER" {
+		if step.Type != "WORKER" && step.Type != "SET" && step.Type != "NOOP" {
 			return false
 		}
 	}
@@ -78,7 +91,15 @@ func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (b
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
 	defer cancel()
-	tx, err := s.pg.db.BeginTx(ctx, nil)
+	// Bound the number of independent publishers queued on the revision row.
+	// Leave pool capacity for worker claims, scheduling and ordinary reads.
+	select {
+	case s.pg.independentSlots <- struct{}{}:
+		defer func() { <-s.pg.independentSlots }()
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
+	tx, err := s.pg.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return true, err
 	}
@@ -91,24 +112,36 @@ func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (b
 	if err != nil || !ok {
 		return ok, err
 	}
-	before, after, next, err := stateChange(current, fn)
+	// Independent loaders never include historical audit entries. Persist
+	// new entries with the revision, after writing the isolated run under
+	// KEY SHARE and its run or idempotency lock.
+	var audit map[string]AuditEntry
+	before, after, next, err := stateChange(current, func(st *State) error {
+		if err := fn(st); err != nil {
+			return err
+		}
+		audit, st.Audit = st.Audit, nil
+		return nil
+	})
 	if err != nil {
 		return true, err
 	}
-	if bytes.Equal(before, after) {
-		return true, nil
-	}
-	// Serialize audit eviction with the final revision increment. Separate
-	// statements ensure the count sees the preceding writer under READ COMMITTED.
-	if _, err = tx.ExecContext(ctx, "UPDATE batuta_revision SET revision=revision+1 WHERE id=1"); err != nil {
-		return true, err
-	}
-	if len(next.Audit) > 0 {
-		if _, err = tx.ExecContext(ctx, trimAudit, maxAuditEntries-len(next.Audit)); err != nil {
+	if !bytes.Equal(before, after) {
+		if err = writeRecords(ctx, tx, before, after); err != nil {
 			return true, err
 		}
+	} else if len(audit) == 0 {
+		return true, nil
 	}
-	if err = writeRecords(ctx, tx, before, after); err != nil {
+	if len(audit) > 0 {
+		data, err := json.Marshal(audit)
+		if err != nil {
+			return true, err
+		}
+		if _, err = tx.ExecContext(ctx, "SELECT batuta_publish_audit($1,$2::jsonb)", maxAuditEntries-len(audit), data); err != nil {
+			return true, err
+		}
+	} else if _, err = tx.ExecContext(ctx, "UPDATE batuta_revision SET revision=revision+1 WHERE id=1"); err != nil {
 		return true, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -159,7 +192,8 @@ func (s *Store) startIndependent(name string, version int, key string, fn func(*
 			return true, err
 		}
 		state.Definitions[name] = defs
-		return independent(defs[version]), nil
+		definition, ok := state.definition(name, version, false)
+		return ok && independent(definition), nil
 	}, fn)
 }
 
