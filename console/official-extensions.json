@@ -40,20 +40,21 @@
   {
     "name": "e-work",
     "version": "1.0.0",
-    "stage": "Piloto",
-    "description": "Envie tarefas e receba decisões de caixas com consentimento. Concluir aprova, recusar rejeita e aceitar mantém a votação aberta.",
+    "stage": "Oficial",
+    "description": "Envie tarefas e receba decisões pela API web ou pelo gateway de organizações. Cada instalação usa uma única API.",
     "actions": ["Enviar tarefa", "Solicitar aprovação"],
     "queue": "ework-send",
     "setup": [
-      "Crie uma chave do gateway para a organização e obtenha consentimento de cada caixa com visibilidade dos desfechos. Use apenas caixas que você confia para decidir, inclusive quando houver delegação.",
-      "Crie uma credencial de worker exclusiva para ework-send, sem domínio. Exporte BATUTA_EXTENSION_TOKEN e BATUTA_URL com a origem HTTPS do console.",
-      "Exporte EWORK_URL com a origem HTTPS do host, EWORK_GATEWAY_KEY com a chave da organização e EWORK_WORKSPACE com um identificador estável dela.",
-      "No Batuta, defina o secret EWORK_TO com o endereço da relação para enviar tarefas. Para aprovações, defina EWORK_RECIPIENTS como um objeto JSON que associa cada ID ao endereço da relação.",
-      "No editor, use o mesmo workspace e os IDs do objeto. Para compartilhar a votação com outras extensões, escolha Adicionar canal. Mantenha o volume de dados privado e uma instância por instalação."
+      "Crie uma credencial exclusiva para ework-send sem domínio. Exporte BATUTA_EXTENSION_TOKEN e BATUTA_URL com a origem HTTPS do console.",
+      "Exporte EWORK_URL com a origem HTTPS do e-work e EWORK_WORKSPACE com um ID estável para esta instalação.",
+      "Na web, crie uma chave com acesso completo para a caixa emissora e exporte EWORK_API_KEY. Use endereços dos destinatários. Sim aprova e Não ou recusa rejeita. Aceitar mantém a votação aberta.",
+      "Para o gateway, substitua EWORK_API_KEY por EWORK_GATEWAY_KEY e use endereços de relações com consentimento para compartilhar conclusões. Concluir aprova e recusar rejeita.",
+      "Em Variáveis e secrets, salve EWORK_TO na etapa de envio. Para aprovações, salve EWORK_RECIPIENTS como um objeto JSON que associa cada ID ao endereço de destino.",
+      "No editor, use o mesmo workspace e os IDs do objeto. Adicionar canal permite combinar extensões. Use um volume privado e uma instância por instalação."
     ],
     "commands": [
-      "docker build -t batuta-ework:pilot examples/ework",
-      "docker run --rm --read-only -v batuta-ework:/data -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e EWORK_URL -e EWORK_GATEWAY_KEY -e EWORK_WORKSPACE batuta-ework:pilot"
+      "docker pull docker.io/trustcodex/batuta-engine:ework-v0.33.1",
+      "docker run --rm --read-only -v batuta-ework:/data -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e EWORK_URL -e EWORK_API_KEY -e EWORK_WORKSPACE docker.io/trustcodex/batuta-engine:ework-v0.33.1"
     ]
   }
 ]

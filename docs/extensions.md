@@ -6,7 +6,7 @@ Uma extensão roda em processo ou container independente. O autor escolhe gRPC c
 
 An extension runs in a separate process or container. Authors choose binary Protobuf over gRPC or JSON over HTTP without a Go SDK requirement. Slack ships independently of the engine binary. The pilot registers WORKER and HUMAN actions with declarative text fields.
 
-## Votação multicanal e piloto e-work / Cross-channel voting and e-work pilot
+## Votação multicanal e e-work / Cross-channel voting and e-work
 
 ### Português
 
@@ -16,7 +16,13 @@ No editor, escolha uma ação de aprovação e adicione os demais canais na mesm
 - Cada combinação `extensão/workspace/conta` vota uma vez por tentativa. Para um voto por pessoa, inclua apenas uma conta dela. O Batuta não vincula identidades entre serviços. O painel e a auditoria mostram os votos. A saída `actor` identifica o voto decisivo.
 - Qualquer extensão pode registrar uma ação `HUMAN` e usar `claim`, `delivered` e `vote` por HTTP ou gRPC. Cada entrega informa o total global e recebe seu próprio recibo. Todas as extensões veem a entrada comum, que precisa satisfazer os campos obrigatórios de todas as ações. Guarde dados privados nos secrets da credencial correspondente.
 
-**Configuração do e-work**
+**API web do e-work**
+
+Use uma conta emissora com endereço e-work e uma chave exclusiva com acesso completo para enviar e consultar tarefas. Siga a configuração abaixo substituindo `EWORK_GATEWAY_KEY` por `EWORK_API_KEY`, inclusive no comando Docker. Informe apenas uma chave. Use a origem HTTPS do site em `EWORK_URL` e os endereços dos destinatários em `EWORK_TO` e `EWORK_RECIPIENTS`. O primeiro contato pode chegar em Solicitações.
+
+O conector valida a conta em `GET /v1/me` e envia tarefas por `POST /v1/tasks` com chave de idempotência. Aprovações exigem decisão humana. **Sim** aprova, **Não** ou recusar rejeita. Aceitar, cancelar ou concluir sem opção reconhecida não registra voto. Use um volume separado por instalação e finalize as votações antes de mudar de conta ou API.
+
+**Gateway de organizações do e-work**
 
 1. Ative `BATUTA_SETTINGS_KEY` no motor. Crie uma credencial exclusiva para a fila `ework-send` sem domínio. Exporte `BATUTA_EXTENSION_TOKEN` e a origem HTTPS do console em `BATUTA_URL`. Defina `EWORK_URL` com a origem HTTPS do host, `EWORK_GATEWAY_KEY` com o token do gateway da organização e `EWORK_WORKSPACE` com o identificador estável escolhido para essa organização. Use o mesmo identificador no workflow.
 2. Obtenha consentimento para receber essas tarefas com visibilidade de marcos (`milestones`). Em **Configuração → Variáveis e secrets**, na credencial e-work do workflow, defina `EWORK_TO` com o endereço da relação para `notify` e `EWORK_RECIPIENTS` com um mapa JSON como `{"user1":"alias@example.org"}` para `approve`. Use endereços distintos. Verifique a cota da relação. A confirmação do gateway indica que aceitou a oferta, que ainda pode estar na fila.
@@ -31,7 +37,13 @@ Choose an approval action in the editor and add channels to the same step. The [
 - Each `extension/workspace/account` gets one vote per attempt. For one vote per person, list only one account per person. Batuta does not link identities across services. The run panel and audit log show votes. The output `actor` identifies the decisive voter.
 - Register a `HUMAN` action and implement `claim`, `delivered` and `vote` over HTTP or gRPC. Each delivery receives the global participant count and a separate receipt. All providers see the common input, which must satisfy every required field. Keep private values in credential-specific secrets.
 
-**Setting up e-work**
+**e-work Web API**
+
+Use a sender with an e-work address and a dedicated full-access key for sending and reading tasks. Follow the setup below replacing `EWORK_GATEWAY_KEY` with `EWORK_API_KEY`, including in the Docker command. Set only one key. Use the HTTPS site origin for `EWORK_URL` and recipient addresses for `EWORK_TO` and `EWORK_RECIPIENTS`. First contact may appear in Requests.
+
+The worker validates the account with `GET /v1/me` and sends tasks through `POST /v1/tasks` with an idempotency key. Approvals require a human decision. **Yes** approves, **No** or declining rejects. Acceptance, cancellation and completion without a recognized option leave voting pending. Use a separate private volume per installation and finish outstanding votes before changing accounts or APIs.
+
+**e-work organization gateway**
 
 1. Enable `BATUTA_SETTINGS_KEY` on the engine. Issue a dedicated worker credential for the `ework-send` queue without a domain. Export `BATUTA_EXTENSION_TOKEN` and the console HTTPS origin as `BATUTA_URL`. Set `EWORK_URL` to the host HTTPS origin, `EWORK_GATEWAY_KEY` to the organization gateway token and `EWORK_WORKSPACE` to a stable organization identifier matching the workflow.
 2. Obtain consent for these tasks with `milestones` visibility. Under the workflow's e-work credential, set the `EWORK_TO` secret on `notify` to the relationship address. Set `EWORK_RECIPIENTS` on `approve` to a JSON map such as `{"user1":"alias@example.org"}`. Use distinct addresses. Check relationship quotas. Gateway acceptance can mean the offer is still queued.
@@ -39,10 +51,10 @@ Choose an approval action in the editor and add channels to the same step. The [
 4. **Complete** to approve or **decline** to reject. Acceptance, starting work, failure and hidden progress leave the vote pending. The connector polls offer status. The vote represents the mailbox, including delegates and automation. Use only mailboxes with appropriate access controls.
 
 ```sh
-docker build -t batuta-ework:pilot examples/ework
+docker pull docker.io/trustcodex/batuta-engine:ework-v0.33.1
 docker run --rm --read-only -v batuta-ework:/data \
   -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e EWORK_URL \
-  -e EWORK_GATEWAY_KEY -e EWORK_WORKSPACE batuta-ework:pilot
+  -e EWORK_GATEWAY_KEY -e EWORK_WORKSPACE docker.io/trustcodex/batuta-engine:ework-v0.33.1
 ```
 
 ## Aprovações no Slack / Slack approvals
