@@ -1,0 +1,21 @@
+[
+  {
+    "name": "Slack",
+    "version": "1.0.0",
+    "stage": "Versão inicial",
+    "description": "Envie uma mensagem ao canal da equipe ou solicite uma decisão por mensagem direta. O workflow pode aguardar uma pessoa, a maioria ou todos os aprovadores.",
+    "actions": ["Enviar mensagem", "Solicitar aprovação"],
+    "queue": "slack-send",
+    "setup": [
+      "Crie um aplicativo no Slack usando o manifesto em examples/slack/slack-app.yaml. Instale no workspace e habilite Socket Mode e interatividade.",
+      "Gere uma credencial de worker para a fila slack-send, sem domínio. Use o token em BATUTA_EXTENSION_TOKEN.",
+      "Defina BATUTA_URL com o endereço do motor. Para aprovações, forneça SLACK_APP_TOKEN com connections:write desde o primeiro registro.",
+      "Execute os comandos abaixo com as variáveis exportadas no ambiente. Verifique o registro em Instalações e os logs do container para conferir a conexão com o Slack.",
+      "Em Variáveis e secrets, cadastre SLACK_BOT_TOKEN com chat:write para cada etapa. Para notificações, defina também SLACK_CHANNEL. Use IDs de workspace e membros nas aprovações."
+    ],
+    "commands": [
+      "docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0",
+      "docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0"
+    ]
+  }
+]

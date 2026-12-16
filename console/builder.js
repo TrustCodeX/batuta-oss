@@ -173,6 +173,15 @@ function replaceReferences(value, before, after) {
 
 export function showBuilder(root, source, ui, nextVersion, projects = [], workflowProject = "") {
   const { escape, button, head, panel, graph, inputField, api, announce, link } = ui;
+  const actions = new Map();
+  for (const { credential, manifest, name, online } of ui.extensions || []) {
+    for (const action of manifest.actions) {
+      const binding = { credential, id: manifest.id, version: manifest.version, action: action.id };
+      const label = manifest.name + " · " + action.label + " (" + name + ", v" + manifest.version + ")" + (online ? "" : " · offline");
+      actions.set(credential + "/" + action.id, { binding, label, ...action });
+    }
+  }
+  const kind = step => step.extension ? step.extension.credential + "/" + step.extension.action : step.type;
   const draft = source ? structuredClone(source) : {
     name: "", version: 1, description: "", steps: [{ id: "iniciar", type: "SET" }], output: {},
   };
@@ -283,7 +292,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       valueFields(condition.equals, escape) + '<button class="button" type="button" data-remove-condition>Remover condição</button></div>';
   }
 
-  function storeStep() {
+  function storeStep(changingType = false) {
     const editor = stepRoot.querySelector("form");
     if (!editor) return;
     const current = steps[index];
@@ -306,7 +315,28 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       id, type: current.type, after: data.getAll("after"), afterAny: data.getAll("afterAny"),
       input: readCollection(editor.querySelector('[data-parameters="input"]')),
     };
-    for (const [key, , attributes] of typeFields[current.type] || []) {
+    if (current.extension && changingType) {
+      for (const field of actions.get(kind(current))?.fields || []) {
+        next.input[field.key] = data.get("ext-" + field.key);
+      }
+    }
+    if (current.extension && !changingType) {
+      const action = actions.get(kind(current));
+      if (!action) throw new Error("A extensão está indisponível. Selecione outra instalação.");
+      next.extension = { ...action.binding };
+      for (const field of action.fields || []) {
+        const value = data.get("ext-" + field.key);
+        if (field.required && !value.trim()) throw new Error("Preencha o campo " + field.label + ".");
+        next.input[field.key] = value;
+      }
+      if (current.type === "WORKER") next.queue = action.queue;
+      else {
+        next.extension.workspace = data.get("extWorkspace").trim();
+        next.extension.approvers = data.get("extApprovers").split(/[,\s]+/).filter(Boolean);
+        next.extension.policy = data.get("extPolicy");
+      }
+    }
+    for (const [key, , attributes] of current.extension ? [] : typeFields[current.type] || []) {
       const value = data.get(key);
       if (value !== "") next[key] = attributes?.includes('type="number"') ? Number(value) : value.trim();
     }
@@ -376,7 +406,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
 
   function protectedFields(step) {
     return new Set([
-      "id", "type", "after", "afterAny", "input", "when", "require", "optional", "asyncComplete", "mergeOutputs",
+      "extension", "id", "type", "after", "afterAny", "input", "when", "require", "optional", "asyncComplete", "mergeOutputs",
       ...(step.type === "SWITCH" ? ["selector"] : []),
       ...(step.type === "DECISION_JOIN" ? ["decisionJoin"] : []),
       ...(step.type === "DO_WHILE" ? ["loop"] : []),
@@ -416,7 +446,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     list.innerHTML = shown.map(step =>
       '<button type="button" class="builder-item' + (step === steps[index] ? ' selected' : '') + '" data-edit-node="' + escape(step.id) +
       '"' + (step === steps[index] ? ' aria-current="true"' : '') + '><strong>' + escape(step.id) + '</strong><small>' +
-      escape(step.type) + '</small></button>',
+      escape(actions.get(kind(step))?.label || step.type) + '</small></button>',
     ).join("") + (filtered.length > shown.length ? '<small>' + shown.length + ' de ' + filtered.length + ' etapas. Refine a busca pelo ID.</small>' :
       filtered.length ? "" : '<small>Nenhuma etapa encontrada.</small>');
   }
@@ -487,11 +517,25 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<label>Condição para repetir<textarea name="loop-condition" rows="3">' + escape(step.loop.condition || "") + '</textarea></label>' +
       inputField("loop-limit", "Limite de iterações", step.loop.maxIterations || "", 'type="number" min="1" max="1000" placeholder="100"') +
       button("Editar corpo do loop", "enter-loop") + '</fieldset>' : "";
-    const settings = step.type === "EVENT" ? eventPicker : '<div class="split">' +
+    const selected = actions.get(kind(step));
+    const choices = [...types.map(type => [type, type]), ...Array.from(actions, ([key, item]) => [key, item.label])];
+    if (step.extension && !selected) choices.push([kind(step), step.extension.id + " · instalação indisponível"]);
+    const otherInputs = { ...step.input };
+    const fields = (selected?.fields || []).map(field => {
+      delete otherInputs[field.key];
+      return inputField("ext-" + field.key, escape(field.label) + (field.required ? " *" : ""), step.input?.[field.key] ?? "");
+    }).join("");
+    const approval = selected?.type === "HUMAN" ?
+      inputField("extWorkspace", "ID do workspace", step.extension.workspace, 'placeholder="T012345"') +
+      inputField("extApprovers", "IDs dos aprovadores", step.extension.approvers?.join(", "), 'placeholder="U012345, U067890"') +
+      '<label>Política de aprovação<select name="extPolicy">' + options([["all", "Todos"], ["any", "Qualquer um"], ["majority", "Maioria absoluta"]], step.extension.policy || "all") +
+      '</select></label><small>Separe os IDs por vírgula. A decisão exige um prazo em segundos.</small>' : "";
+    const settings = step.extension ? '<fieldset class="param-container stack"><legend>' + escape(selected?.label || "Extensão indisponível") +
+      '</legend>' + fields + approval + '<a href="#/settings/settings" target="_blank" rel="noopener">Configurar variáveis e secrets ↗</a></fieldset>' : step.type === "EVENT" ? eventPicker : '<div class="split">' +
       (typeFields[step.type] || []).map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>';
     stepRoot.innerHTML = panel("Configurar etapa", '<form class="panel-body stack">' +
       '<div class="split">' + inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
-      '<label>Tipo<select name="type" aria-label="Tipo">' + options(types.map(type => [type, type]), step.type) + '</select></label></div>' +
+      '<label>Tipo<select name="type" aria-label="Tipo">' + options(choices, kind(step)) + '</select></label></div>' +
       settings + decisionEditor + loopEditor +
       dependencies("after", "Executar após") + '<details' + (step.afterAny?.length ? " open" : "") + '><summary>Dependências alternativas</summary>' +
       dependencies("afterAny", "Executar após qualquer uma") + '</details>' +
@@ -501,7 +545,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<label>Ramo de outra decisão<select data-branch-select>' + options([["", "Selecione uma decisão"], ...others.flatMap(other => other.selector ?
         [...(other.selector.cases || []).map((label, i) => [other.id + ":" + i, other.id + " · " + label]),
           [other.id + ":-1", other.id + " · Padrão"]] : [])], "") + '</select></label></div></details>' +
-      parameterFields("input", "Entrada da etapa", step.input || {}, escape) +
+      parameterFields("input", step.extension ? "Outras entradas" : "Entrada da etapa", otherInputs, escape) +
       '<div class="split">' + numbers(mainFields, step) + '</div>' +
       '<label class="check"><input type="checkbox" name="optional"' + (step.optional ? " checked" : "") + '> Etapa opcional</label>' +
       '<details><summary>Configuração avançada</summary><div class="builder-details stack"><div class="split">' +
@@ -623,14 +667,25 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         target.value = "";
       }
       if (target.name !== "type") return;
-      const type = target.value;
+      const selected = actions.get(target.value);
+      const type = selected?.type || target.value;
       const original = steps[index].type;
-      target.value = original;
-      storeStep();
+      target.value = kind(steps[index]);
+      storeStep(true);
       const step = steps[index];
       if (original === "SWITCH" && caseUsers(step.id).length) throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
       const config = structuredClone(defaults[type] || {});
-      const { selector, loop, fanout, decisionJoin, ...retained } = step;
+      if (selected) {
+        config.extension = { ...selected.binding };
+        if (type === "WORKER") config.queue = selected.queue;
+        else config.timeoutSeconds = step.timeoutSeconds || 1800;
+      }
+      const { selector, loop, fanout, decisionJoin, extension, ...retained } = step;
+      if (selected) {
+        delete retained.domain;
+        delete retained.asyncComplete;
+        delete retained.optional;
+      }
       const newKeys = new Set((typeFields[type] || []).map(([key]) => key));
       for (const [key] of typeFields[original] || []) if (!newKeys.has(key)) delete retained[key];
       steps[index] = { ...retained, ...config, type, input: { ...config.input, ...step.input } };

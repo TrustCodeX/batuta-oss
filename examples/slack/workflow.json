@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "id": "send",
+      "type": "WORKER",
+      "queue": "slack-send",
+      "input": { "text": "${workflow.input.text}" }
+    }
+  ]
+}

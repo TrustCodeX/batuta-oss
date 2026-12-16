@@ -23,6 +23,110 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type SettingsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Lease         string                 `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SettingsRequest) Reset() {
+	*x = SettingsRequest{}
+	mi := &file_rpc_batuta_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SettingsRequest) ProtoMessage() {}
+
+func (x *SettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SettingsRequest.ProtoReflect.Descriptor instead.
+func (*SettingsRequest) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *SettingsRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *SettingsRequest) GetLease() string {
+	if x != nil {
+		return x.Lease
+	}
+	return ""
+}
+
+type SettingsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Env           map[string]string      `protobuf:"bytes,1,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Secrets       map[string]string      `protobuf:"bytes,2,rep,name=secrets,proto3" json:"secrets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SettingsResponse) Reset() {
+	*x = SettingsResponse{}
+	mi := &file_rpc_batuta_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SettingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SettingsResponse) ProtoMessage() {}
+
+func (x *SettingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SettingsResponse.ProtoReflect.Descriptor instead.
+func (*SettingsResponse) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *SettingsResponse) GetEnv() map[string]string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *SettingsResponse) GetSecrets() map[string]string {
+	if x != nil {
+		return x.Secrets
+	}
+	return nil
+}
+
 type PollRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Queue         string                 `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
@@ -36,7 +140,7 @@ type PollRequest struct {
 
 func (x *PollRequest) Reset() {
 	*x = PollRequest{}
-	mi := &file_rpc_batuta_proto_msgTypes[0]
+	mi := &file_rpc_batuta_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -48,7 +152,7 @@ func (x *PollRequest) String() string {
 func (*PollRequest) ProtoMessage() {}
 
 func (x *PollRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rpc_batuta_proto_msgTypes[0]
+	mi := &file_rpc_batuta_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -61,7 +165,7 @@ func (x *PollRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollRequest.ProtoReflect.Descriptor instead.
 func (*PollRequest) Descriptor() ([]byte, []int) {
-	return file_rpc_batuta_proto_rawDescGZIP(), []int{0}
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *PollRequest) GetQueue() string {
@@ -115,7 +219,7 @@ type Claim struct {
 
 func (x *Claim) Reset() {
 	*x = Claim{}
-	mi := &file_rpc_batuta_proto_msgTypes[1]
+	mi := &file_rpc_batuta_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -127,7 +231,7 @@ func (x *Claim) String() string {
 func (*Claim) ProtoMessage() {}
 
 func (x *Claim) ProtoReflect() protoreflect.Message {
-	mi := &file_rpc_batuta_proto_msgTypes[1]
+	mi := &file_rpc_batuta_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -140,7 +244,7 @@ func (x *Claim) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Claim.ProtoReflect.Descriptor instead.
 func (*Claim) Descriptor() ([]byte, []int) {
-	return file_rpc_batuta_proto_rawDescGZIP(), []int{1}
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Claim) GetRunId() string {
@@ -208,7 +312,7 @@ type PollResponse struct {
 
 func (x *PollResponse) Reset() {
 	*x = PollResponse{}
-	mi := &file_rpc_batuta_proto_msgTypes[2]
+	mi := &file_rpc_batuta_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -220,7 +324,7 @@ func (x *PollResponse) String() string {
 func (*PollResponse) ProtoMessage() {}
 
 func (x *PollResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rpc_batuta_proto_msgTypes[2]
+	mi := &file_rpc_batuta_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -233,7 +337,7 @@ func (x *PollResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollResponse.ProtoReflect.Descriptor instead.
 func (*PollResponse) Descriptor() ([]byte, []int) {
-	return file_rpc_batuta_proto_rawDescGZIP(), []int{2}
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PollResponse) GetClaims() []*Claim {
@@ -255,7 +359,7 @@ type TaskUpdate struct {
 
 func (x *TaskUpdate) Reset() {
 	*x = TaskUpdate{}
-	mi := &file_rpc_batuta_proto_msgTypes[3]
+	mi := &file_rpc_batuta_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +371,7 @@ func (x *TaskUpdate) String() string {
 func (*TaskUpdate) ProtoMessage() {}
 
 func (x *TaskUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_rpc_batuta_proto_msgTypes[3]
+	mi := &file_rpc_batuta_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +384,7 @@ func (x *TaskUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskUpdate.ProtoReflect.Descriptor instead.
 func (*TaskUpdate) Descriptor() ([]byte, []int) {
-	return file_rpc_batuta_proto_rawDescGZIP(), []int{3}
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TaskUpdate) GetTaskId() string {
@@ -326,7 +430,7 @@ type StartRequest struct {
 
 func (x *StartRequest) Reset() {
 	*x = StartRequest{}
-	mi := &file_rpc_batuta_proto_msgTypes[4]
+	mi := &file_rpc_batuta_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -338,7 +442,7 @@ func (x *StartRequest) String() string {
 func (*StartRequest) ProtoMessage() {}
 
 func (x *StartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rpc_batuta_proto_msgTypes[4]
+	mi := &file_rpc_batuta_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -351,7 +455,7 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
 func (*StartRequest) Descriptor() ([]byte, []int) {
-	return file_rpc_batuta_proto_rawDescGZIP(), []int{4}
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *StartRequest) GetWorkflow() string {
@@ -412,7 +516,7 @@ type WorkflowRequest struct {
 
 func (x *WorkflowRequest) Reset() {
 	*x = WorkflowRequest{}
-	mi := &file_rpc_batuta_proto_msgTypes[5]
+	mi := &file_rpc_batuta_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -424,7 +528,7 @@ func (x *WorkflowRequest) String() string {
 func (*WorkflowRequest) ProtoMessage() {}
 
 func (x *WorkflowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rpc_batuta_proto_msgTypes[5]
+	mi := &file_rpc_batuta_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -437,7 +541,7 @@ func (x *WorkflowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkflowRequest.ProtoReflect.Descriptor instead.
 func (*WorkflowRequest) Descriptor() ([]byte, []int) {
-	return file_rpc_batuta_proto_rawDescGZIP(), []int{5}
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *WorkflowRequest) GetRunId() string {
@@ -447,11 +551,420 @@ func (x *WorkflowRequest) GetRunId() string {
 	return ""
 }
 
+// The manifest is immutable for the lifetime of an installation credential.
+type ExtensionManifest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Version       string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	Actions       []*ExtensionAction     `protobuf:"bytes,4,rep,name=actions,proto3" json:"actions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionManifest) Reset() {
+	*x = ExtensionManifest{}
+	mi := &file_rpc_batuta_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionManifest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionManifest) ProtoMessage() {}
+
+func (x *ExtensionManifest) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionManifest.ProtoReflect.Descriptor instead.
+func (*ExtensionManifest) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ExtensionManifest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ExtensionManifest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ExtensionManifest) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ExtensionManifest) GetActions() []*ExtensionAction {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+type ExtensionAction struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Type          string                 `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
+	Queue         string                 `protobuf:"bytes,4,opt,name=queue,proto3" json:"queue,omitempty"`
+	Fields        []*ExtensionField      `protobuf:"bytes,5,rep,name=fields,proto3" json:"fields,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionAction) Reset() {
+	*x = ExtensionAction{}
+	mi := &file_rpc_batuta_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionAction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionAction) ProtoMessage() {}
+
+func (x *ExtensionAction) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionAction.ProtoReflect.Descriptor instead.
+func (*ExtensionAction) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ExtensionAction) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ExtensionAction) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ExtensionAction) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *ExtensionAction) GetQueue() string {
+	if x != nil {
+		return x.Queue
+	}
+	return ""
+}
+
+func (x *ExtensionAction) GetFields() []*ExtensionField {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+type ExtensionField struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Required      bool                   `protobuf:"varint,3,opt,name=required,proto3" json:"required,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionField) Reset() {
+	*x = ExtensionField{}
+	mi := &file_rpc_batuta_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionField) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionField) ProtoMessage() {}
+
+func (x *ExtensionField) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionField.ProtoReflect.Descriptor instead.
+func (*ExtensionField) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ExtensionField) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ExtensionField) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ExtensionField) GetRequired() bool {
+	if x != nil {
+		return x.Required
+	}
+	return false
+}
+
+type ExtensionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Op            string                 `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"` // register (also heartbeat), claim, delivered, vote
+	Manifest      *ExtensionManifest     `protobuf:"bytes,2,opt,name=manifest,proto3" json:"manifest,omitempty"`
+	Task          string                 `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
+	Recipient     string                 `protobuf:"bytes,4,opt,name=recipient,proto3" json:"recipient,omitempty"`
+	Workspace     string                 `protobuf:"bytes,5,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Decision      string                 `protobuf:"bytes,6,opt,name=decision,proto3" json:"decision,omitempty"`
+	Receipt       string                 `protobuf:"bytes,7,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionRequest) Reset() {
+	*x = ExtensionRequest{}
+	mi := &file_rpc_batuta_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionRequest) ProtoMessage() {}
+
+func (x *ExtensionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionRequest.ProtoReflect.Descriptor instead.
+func (*ExtensionRequest) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ExtensionRequest) GetOp() string {
+	if x != nil {
+		return x.Op
+	}
+	return ""
+}
+
+func (x *ExtensionRequest) GetManifest() *ExtensionManifest {
+	if x != nil {
+		return x.Manifest
+	}
+	return nil
+}
+
+func (x *ExtensionRequest) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *ExtensionRequest) GetRecipient() string {
+	if x != nil {
+		return x.Recipient
+	}
+	return ""
+}
+
+func (x *ExtensionRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *ExtensionRequest) GetDecision() string {
+	if x != nil {
+		return x.Decision
+	}
+	return ""
+}
+
+func (x *ExtensionRequest) GetReceipt() string {
+	if x != nil {
+		return x.Receipt
+	}
+	return ""
+}
+
+type ExtensionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	Recipient     string                 `protobuf:"bytes,2,opt,name=recipient,proto3" json:"recipient,omitempty"`
+	Workspace     string                 `protobuf:"bytes,3,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Receipt       string                 `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	Action        string                 `protobuf:"bytes,5,opt,name=action,proto3" json:"action,omitempty"`
+	Input         *structpb.Struct       `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	Settings      *SettingsResponse      `protobuf:"bytes,7,opt,name=settings,proto3" json:"settings,omitempty"`
+	Outcome       string                 `protobuf:"bytes,8,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionResponse) Reset() {
+	*x = ExtensionResponse{}
+	mi := &file_rpc_batuta_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionResponse) ProtoMessage() {}
+
+func (x *ExtensionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rpc_batuta_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionResponse.ProtoReflect.Descriptor instead.
+func (*ExtensionResponse) Descriptor() ([]byte, []int) {
+	return file_rpc_batuta_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ExtensionResponse) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetRecipient() string {
+	if x != nil {
+		return x.Recipient
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetReceipt() string {
+	if x != nil {
+		return x.Receipt
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetInput() *structpb.Struct {
+	if x != nil {
+		return x.Input
+	}
+	return nil
+}
+
+func (x *ExtensionResponse) GetSettings() *SettingsResponse {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *ExtensionResponse) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
 var File_rpc_batuta_proto protoreflect.FileDescriptor
 
 const file_rpc_batuta_proto_rawDesc = "" +
 	"\n" +
-	"\x10rpc/batuta.proto\x12\tbatuta.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1cgoogle/protobuf/struct.proto\"\x87\x01\n" +
+	"\x10rpc/batuta.proto\x12\tbatuta.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1cgoogle/protobuf/struct.proto\"@\n" +
+	"\x0fSettingsRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x14\n" +
+	"\x05lease\x18\x02 \x01(\tR\x05lease\"\x82\x02\n" +
+	"\x10SettingsResponse\x126\n" +
+	"\x03env\x18\x01 \x03(\v2$.batuta.v1.SettingsResponse.EnvEntryR\x03env\x12B\n" +
+	"\asecrets\x18\x02 \x03(\v2(.batuta.v1.SettingsResponse.SecretsEntryR\asecrets\x1a6\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a:\n" +
+	"\fSecretsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x87\x01\n" +
 	"\vPollRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x16\n" +
 	"\x06domain\x18\x02 \x01(\tR\x06domain\x12\x1b\n" +
@@ -487,8 +1000,42 @@ const file_rpc_batuta_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"(\n" +
 	"\x0fWorkflowRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId2\xac\x02\n" +
-	"\aWorkers\x127\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\x87\x01\n" +
+	"\x11ExtensionManifest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x124\n" +
+	"\aactions\x18\x04 \x03(\v2\x1a.batuta.v1.ExtensionActionR\aactions\"\x94\x01\n" +
+	"\x0fExtensionAction\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04type\x18\x03 \x01(\tR\x04type\x12\x14\n" +
+	"\x05queue\x18\x04 \x01(\tR\x05queue\x121\n" +
+	"\x06fields\x18\x05 \x03(\v2\x19.batuta.v1.ExtensionFieldR\x06fields\"T\n" +
+	"\x0eExtensionField\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1a\n" +
+	"\brequired\x18\x03 \x01(\bR\brequired\"\xe2\x01\n" +
+	"\x10ExtensionRequest\x12\x0e\n" +
+	"\x02op\x18\x01 \x01(\tR\x02op\x128\n" +
+	"\bmanifest\x18\x02 \x01(\v2\x1c.batuta.v1.ExtensionManifestR\bmanifest\x12\x12\n" +
+	"\x04task\x18\x03 \x01(\tR\x04task\x12\x1c\n" +
+	"\trecipient\x18\x04 \x01(\tR\trecipient\x12\x1c\n" +
+	"\tworkspace\x18\x05 \x01(\tR\tworkspace\x12\x1a\n" +
+	"\bdecision\x18\x06 \x01(\tR\bdecision\x12\x18\n" +
+	"\areceipt\x18\a \x01(\tR\areceipt\"\x97\x02\n" +
+	"\x11ExtensionResponse\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x1c\n" +
+	"\trecipient\x18\x02 \x01(\tR\trecipient\x12\x1c\n" +
+	"\tworkspace\x18\x03 \x01(\tR\tworkspace\x12\x18\n" +
+	"\areceipt\x18\x04 \x01(\tR\areceipt\x12\x16\n" +
+	"\x06action\x18\x05 \x01(\tR\x06action\x12-\n" +
+	"\x05input\x18\x06 \x01(\v2\x17.google.protobuf.StructR\x05input\x127\n" +
+	"\bsettings\x18\a \x01(\v2\x1b.batuta.v1.SettingsResponseR\bsettings\x12\x18\n" +
+	"\aoutcome\x18\b \x01(\tR\aoutcome2\xc0\x03\n" +
+	"\aWorkers\x12F\n" +
+	"\tExtension\x12\x1b.batuta.v1.ExtensionRequest\x1a\x1c.batuta.v1.ExtensionResponse\x12J\n" +
+	"\x0fResolveSettings\x12\x1a.batuta.v1.SettingsRequest\x1a\x1b.batuta.v1.SettingsResponse\x127\n" +
 	"\x04Poll\x12\x16.batuta.v1.PollRequest\x1a\x17.batuta.v1.PollResponse\x12:\n" +
 	"\tHeartbeat\x12\x15.batuta.v1.TaskUpdate\x1a\x16.google.protobuf.Empty\x12:\n" +
 	"\tAppendLog\x12\x15.batuta.v1.TaskUpdate\x1a\x16.google.protobuf.Empty\x129\n" +
@@ -511,45 +1058,65 @@ func file_rpc_batuta_proto_rawDescGZIP() []byte {
 	return file_rpc_batuta_proto_rawDescData
 }
 
-var file_rpc_batuta_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_rpc_batuta_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_rpc_batuta_proto_goTypes = []any{
-	(*PollRequest)(nil),     // 0: batuta.v1.PollRequest
-	(*Claim)(nil),           // 1: batuta.v1.Claim
-	(*PollResponse)(nil),    // 2: batuta.v1.PollResponse
-	(*TaskUpdate)(nil),      // 3: batuta.v1.TaskUpdate
-	(*StartRequest)(nil),    // 4: batuta.v1.StartRequest
-	(*WorkflowRequest)(nil), // 5: batuta.v1.WorkflowRequest
-	nil,                     // 6: batuta.v1.StartRequest.TaskToDomainEntry
-	(*structpb.Struct)(nil), // 7: google.protobuf.Struct
-	(*emptypb.Empty)(nil),   // 8: google.protobuf.Empty
+	(*SettingsRequest)(nil),   // 0: batuta.v1.SettingsRequest
+	(*SettingsResponse)(nil),  // 1: batuta.v1.SettingsResponse
+	(*PollRequest)(nil),       // 2: batuta.v1.PollRequest
+	(*Claim)(nil),             // 3: batuta.v1.Claim
+	(*PollResponse)(nil),      // 4: batuta.v1.PollResponse
+	(*TaskUpdate)(nil),        // 5: batuta.v1.TaskUpdate
+	(*StartRequest)(nil),      // 6: batuta.v1.StartRequest
+	(*WorkflowRequest)(nil),   // 7: batuta.v1.WorkflowRequest
+	(*ExtensionManifest)(nil), // 8: batuta.v1.ExtensionManifest
+	(*ExtensionAction)(nil),   // 9: batuta.v1.ExtensionAction
+	(*ExtensionField)(nil),    // 10: batuta.v1.ExtensionField
+	(*ExtensionRequest)(nil),  // 11: batuta.v1.ExtensionRequest
+	(*ExtensionResponse)(nil), // 12: batuta.v1.ExtensionResponse
+	nil,                       // 13: batuta.v1.SettingsResponse.EnvEntry
+	nil,                       // 14: batuta.v1.SettingsResponse.SecretsEntry
+	nil,                       // 15: batuta.v1.StartRequest.TaskToDomainEntry
+	(*structpb.Struct)(nil),   // 16: google.protobuf.Struct
+	(*emptypb.Empty)(nil),     // 17: google.protobuf.Empty
 }
 var file_rpc_batuta_proto_depIdxs = []int32{
-	7,  // 0: batuta.v1.Claim.input:type_name -> google.protobuf.Struct
-	1,  // 1: batuta.v1.PollResponse.claims:type_name -> batuta.v1.Claim
-	7,  // 2: batuta.v1.TaskUpdate.output:type_name -> google.protobuf.Struct
-	7,  // 3: batuta.v1.StartRequest.input:type_name -> google.protobuf.Struct
-	6,  // 4: batuta.v1.StartRequest.task_to_domain:type_name -> batuta.v1.StartRequest.TaskToDomainEntry
-	0,  // 5: batuta.v1.Workers.Poll:input_type -> batuta.v1.PollRequest
-	3,  // 6: batuta.v1.Workers.Heartbeat:input_type -> batuta.v1.TaskUpdate
-	3,  // 7: batuta.v1.Workers.AppendLog:input_type -> batuta.v1.TaskUpdate
-	3,  // 8: batuta.v1.Workers.Complete:input_type -> batuta.v1.TaskUpdate
-	3,  // 9: batuta.v1.Workers.Fail:input_type -> batuta.v1.TaskUpdate
-	4,  // 10: batuta.v1.Workflows.Start:input_type -> batuta.v1.StartRequest
-	5,  // 11: batuta.v1.Workflows.Get:input_type -> batuta.v1.WorkflowRequest
-	5,  // 12: batuta.v1.Workflows.Watch:input_type -> batuta.v1.WorkflowRequest
-	2,  // 13: batuta.v1.Workers.Poll:output_type -> batuta.v1.PollResponse
-	8,  // 14: batuta.v1.Workers.Heartbeat:output_type -> google.protobuf.Empty
-	8,  // 15: batuta.v1.Workers.AppendLog:output_type -> google.protobuf.Empty
-	8,  // 16: batuta.v1.Workers.Complete:output_type -> google.protobuf.Empty
-	8,  // 17: batuta.v1.Workers.Fail:output_type -> google.protobuf.Empty
-	7,  // 18: batuta.v1.Workflows.Start:output_type -> google.protobuf.Struct
-	7,  // 19: batuta.v1.Workflows.Get:output_type -> google.protobuf.Struct
-	7,  // 20: batuta.v1.Workflows.Watch:output_type -> google.protobuf.Struct
-	13, // [13:21] is the sub-list for method output_type
-	5,  // [5:13] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	13, // 0: batuta.v1.SettingsResponse.env:type_name -> batuta.v1.SettingsResponse.EnvEntry
+	14, // 1: batuta.v1.SettingsResponse.secrets:type_name -> batuta.v1.SettingsResponse.SecretsEntry
+	16, // 2: batuta.v1.Claim.input:type_name -> google.protobuf.Struct
+	3,  // 3: batuta.v1.PollResponse.claims:type_name -> batuta.v1.Claim
+	16, // 4: batuta.v1.TaskUpdate.output:type_name -> google.protobuf.Struct
+	16, // 5: batuta.v1.StartRequest.input:type_name -> google.protobuf.Struct
+	15, // 6: batuta.v1.StartRequest.task_to_domain:type_name -> batuta.v1.StartRequest.TaskToDomainEntry
+	9,  // 7: batuta.v1.ExtensionManifest.actions:type_name -> batuta.v1.ExtensionAction
+	10, // 8: batuta.v1.ExtensionAction.fields:type_name -> batuta.v1.ExtensionField
+	8,  // 9: batuta.v1.ExtensionRequest.manifest:type_name -> batuta.v1.ExtensionManifest
+	16, // 10: batuta.v1.ExtensionResponse.input:type_name -> google.protobuf.Struct
+	1,  // 11: batuta.v1.ExtensionResponse.settings:type_name -> batuta.v1.SettingsResponse
+	11, // 12: batuta.v1.Workers.Extension:input_type -> batuta.v1.ExtensionRequest
+	0,  // 13: batuta.v1.Workers.ResolveSettings:input_type -> batuta.v1.SettingsRequest
+	2,  // 14: batuta.v1.Workers.Poll:input_type -> batuta.v1.PollRequest
+	5,  // 15: batuta.v1.Workers.Heartbeat:input_type -> batuta.v1.TaskUpdate
+	5,  // 16: batuta.v1.Workers.AppendLog:input_type -> batuta.v1.TaskUpdate
+	5,  // 17: batuta.v1.Workers.Complete:input_type -> batuta.v1.TaskUpdate
+	5,  // 18: batuta.v1.Workers.Fail:input_type -> batuta.v1.TaskUpdate
+	6,  // 19: batuta.v1.Workflows.Start:input_type -> batuta.v1.StartRequest
+	7,  // 20: batuta.v1.Workflows.Get:input_type -> batuta.v1.WorkflowRequest
+	7,  // 21: batuta.v1.Workflows.Watch:input_type -> batuta.v1.WorkflowRequest
+	12, // 22: batuta.v1.Workers.Extension:output_type -> batuta.v1.ExtensionResponse
+	1,  // 23: batuta.v1.Workers.ResolveSettings:output_type -> batuta.v1.SettingsResponse
+	4,  // 24: batuta.v1.Workers.Poll:output_type -> batuta.v1.PollResponse
+	17, // 25: batuta.v1.Workers.Heartbeat:output_type -> google.protobuf.Empty
+	17, // 26: batuta.v1.Workers.AppendLog:output_type -> google.protobuf.Empty
+	17, // 27: batuta.v1.Workers.Complete:output_type -> google.protobuf.Empty
+	17, // 28: batuta.v1.Workers.Fail:output_type -> google.protobuf.Empty
+	16, // 29: batuta.v1.Workflows.Start:output_type -> google.protobuf.Struct
+	16, // 30: batuta.v1.Workflows.Get:output_type -> google.protobuf.Struct
+	16, // 31: batuta.v1.Workflows.Watch:output_type -> google.protobuf.Struct
+	22, // [22:32] is the sub-list for method output_type
+	12, // [12:22] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_rpc_batuta_proto_init() }
@@ -563,7 +1130,7 @@ func file_rpc_batuta_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rpc_batuta_proto_rawDesc), len(file_rpc_batuta_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

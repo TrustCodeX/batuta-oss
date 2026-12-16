@@ -147,6 +147,11 @@ func (s *State) pinPair(input, output **SchemaSpec) error {
 func (s *State) pinStepSchemas(steps []Step) error {
 	for i := range steps {
 		step := &steps[i]
+		if step.Extension != nil {
+			if err := s.validateExtension(*step); err != nil {
+				return fmt.Errorf("%s: %w", step.ID, err)
+			}
+		}
 		if err := s.pinPair(&step.InputSchema, &step.OutputSchema); err != nil {
 			return fmt.Errorf("%s: %w", step.ID, err)
 		}

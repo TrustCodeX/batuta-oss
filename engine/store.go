@@ -11,6 +11,8 @@ import (
 )
 
 type State struct {
+	Extensions           map[string]installation            `json:"extensions,omitempty"`
+	Settings             map[string]runtimeSetting          `json:"settings,omitempty"`
 	DeletedDefinitions   map[string]map[int]bool            `json:"deletedDefinitions,omitempty"`
 	WorkflowConcurrency  map[string]workflowConcurrency     `json:"workflowConcurrency,omitempty"`
 	Projects             map[string]Project                 `json:"projects,omitempty"`

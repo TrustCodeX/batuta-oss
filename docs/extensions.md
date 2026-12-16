@@ -1,0 +1,101 @@
+# Batuta Extensions — plano de implementação / Implementation plan
+
+## Objetivo / Goal
+
+Uma extensão roda em processo ou container independente. O autor escolhe gRPC com Protobuf binário ou HTTP com JSON, sem dependência do SDK Go. A distribuição do Slack é independente do binário do motor. O piloto registra ações WORKER e HUMAN com campos de texto declarativos.
+
+An extension runs in a separate process or container. Authors choose binary Protobuf over gRPC or JSON over HTTP without a Go SDK requirement. Slack ships independently of the engine binary. The pilot registers WORKER and HUMAN actions with declarative text fields.
+
+## Aprovações no Slack / Slack approvals
+
+### Português
+
+1. Crie um aplicativo no [Slack](https://api.slack.com/apps) usando o [manifesto do aplicativo](../examples/slack/slack-app.yaml). Instale no workspace de teste. Ative [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) e interatividade. Gere um token do aplicativo com `connections:write`. Injete-o como `SLACK_APP_TOKEN` no container. Esse token conecta o aplicativo antes de existir uma execução.
+2. Prepare `BATUTA_SETTINGS_KEY` e uma credencial individual para a fila `slack-send` sem domínio, conforme o piloto local. Exporte `BATUTA_EXTENSION_TOKEN` e `BATUTA_URL`. Use o comando abaixo. Confira **Configuração → Extensões**. O estado mostra o último contato com o motor. Verifique os logs do container para o estado da conexão com o Slack.
+3. No editor, crie o workflow `release`, selecione **Slack · Solicitar aprovação** e dê à etapa o ID `approve`. Preencha o texto, o ID do workspace, os IDs dos membros separados por vírgula, a política e o prazo. Use IDs estáveis, nunca nomes de exibição. A alternativa [approval.json](../examples/slack/approval.json) requer o ID da credencial (não o token), o workspace e os membros reais.
+4. Em **Configuração → Variáveis e secrets**, cadastre `SLACK_BOT_TOKEN` do mesmo aplicativo e workspace como secret de `release` / `approve` na credencial selecionada. O bot usa [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage/) com o ID de cada membro. Para aprovações, o canal não é necessário.
+5. Publique e inicie com `{"input":{"text":"Autorizar o deploy de teste?"}}` apenas com destinatários autorizados. Cada um recebe uma mensagem direta. Verifique os votos na tentativa e na auditoria. Em caso de falha temporária ao gravar o voto, clique de novo. O motor aceita um voto por pessoa e tentativa.
+
+### English
+
+1. Create a [Slack app](https://api.slack.com/apps) from the [app manifest](../examples/slack/slack-app.yaml) and install it in a test workspace. Enable [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) and interactivity. Issue an app token with `connections:write` and inject it as `SLACK_APP_TOKEN`. The app connects before any workflow runs.
+2. Set `BATUTA_SETTINGS_KEY`, issue an individual worker credential for `slack-send` with no domain, and export `BATUTA_EXTENSION_TOKEN` and `BATUTA_URL` as in the local pilot. Run the commands below. **Configuração → Extensões** shows engine contact. Check container logs for Slack connectivity.
+3. Create workflow `release`, select **Slack · Solicitar aprovação**, name the step `approve` and enter the text, workspace ID, comma-separated member IDs, policy and timeout. Use stable IDs. Alternatively adapt [approval.json](../examples/slack/approval.json) with your credential ID (never the token), workspace and members.
+4. Under **Configuração → Variáveis e secrets**, save the matching bot token as secret `SLACK_BOT_TOKEN` for `release` / `approve` and the selected credential. The bot calls [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage/) for each user ID. No channel is required.
+5. Publish and start with `{"input":{"text":"Approve the test deployment?"}}` only for authorized recipients. Review votes in the task attempt and audit history. Retry the click on a transient write error. The engine accepts one vote per member per attempt.
+
+```sh
+docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0
+docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0
+```
+
+| Política / Policy | Critério / Rule |
+|---|---|
+| any | Uma aprovação / At least one approval |
+| all | Unanimidade / Unanimous approval |
+| majority | Mais da metade de todos os membros / More than half of all members |
+
+O motor rejeita assim que o mínimo se torna impossível. Rejeição falha a tentativa, salvo quando uma DECISION_JOIN consome a decisão. Os botões antigos perdem validade ao encerrar a tentativa. A extensão tenta atualizar apenas a mensagem de quem votou. Pode haver reenvio se a entrega falhar antes da confirmação.
+
+The engine rejects once the threshold becomes unreachable. Rejection fails the attempt unless a DECISION_JOIN consumes the result. Old buttons expire with the attempt. Only the voter's own message is updated on a best-effort basis. A crash before delivery confirmation may cause a duplicate DM.
+
+## Entregas e critérios / Milestones and acceptance
+
+1. **Configuração / Configuration** — CRUD administrativo de variáveis e secrets, criptografia autenticada, auditoria e acesso por credencial, workflow, etapa e lease. Testar rotação, revogação e ausência de texto puro no snapshot. / Admin CRUD, authenticated encryption, audit and credential, workflow, step and lease checks. Test rotation, revocation and snapshot confidentiality.
+2. **Slack send-message** — serviço externo chamando chat.postMessage. Executar o mesmo fluxo em HTTP e gRPC contra um servidor de teste, depois validar em workspace autorizado. Comparar bytes e p50/p95 com payloads iguais antes de recomendar transporte por desempenho. / External service calling chat.postMessage. Exercise both transports with a test server, then an authorized workspace. Compare bytes and p50/p95 on identical inputs before making performance claims.
+3. **Descoberta / Discovery** — manifesto versionado com ID, versão, ações, JSON Schemas e permissões. Admin aprova concessões. Registro autenticado e heartbeat, catálogo e formulários gerados sem carregar JS externo. Fixar versão na publicação. Testar extensão indisponível, incompatível e atualização sem reiniciar. / Versioned ID, actions, schemas and permissions with admin consent. Authenticated registration and heartbeats, catalog and generated forms without remote JS. Pin versions at publication. Test outages, incompatibility and live upgrades.
+4. **Aprovações / Approvals** — HUMAN cria solicitação persistente, extensão envia DM por Socket Mode e libera o worker. Vincular workspace e IDs dos aprovadores à tentativa. Motor valida votos, prazo e políticas any/all/majority atomicamente, registra origem e ator e atualiza a mensagem. Testar usuário indevido, clique repetido, cancelamento, nova tentativa e reinício. / Persist HUMAN requests, dispatch DMs via Socket Mode and release the worker. Bind workspace and approver IDs to each attempt. Engine enforces deadlines, unique votes and policy atomically, audits actor and origin, then updates the message. Test unauthorized, repeated, expired, canceled and stale clicks and restart recovery.
+5. **Comunidade / Community** — publicar contrato, kit de conformidade, exemplo em outra linguagem, templates e imagens versionadas. Validar uma segunda extensão sem mudar motor ou console. / Publish protocol, conformance suite, second-language sample, templates and versioned images. Validate a second extension without engine or UI changes.
+
+## Contrato inicial / Initial contract
+
+| Operação / Operation | batuta.v1.Workers | HTTP POST |
+|---|---|---|
+| Registro e aprovação / Registration and voting | Extension | /api/worker/extension |
+| Reservar / Claim | Poll | /api/worker/poll/{queue} |
+| Configuração / Settings | ResolveSettings | /api/worker/tasks/{id}/settings |
+| Renovar / Renew | Heartbeat | /api/worker/tasks/{id}/heartbeat |
+| Finalizar / Finish | Complete, Fail | /api/worker/tasks/{id}/complete, /fail |
+
+Use Bearer e TLS. O HTTP usa JSON nativo, com task aninhada no poll. O gRPC usa Claim e Struct para dados livres. A configuração é um mapa de strings por categoria (env e secrets). Não injete secrets em expressões, logs ou saídas. A extensão autorizada recebe texto puro e precisa ser confiável. Entrega pelo menos uma vez pode duplicar mensagens após falha.
+
+Use Bearer and TLS. Native HTTP JSON nests task in poll responses. gRPC uses Claim and Struct for dynamic data. Settings are string maps by category (env and secrets). Keep secrets out of expressions, logs and output. Authorized extensions receive plaintext and must be trusted. At-least-once delivery can duplicate messages after a failure.
+
+### Registro e autorização / Registration and authorization
+
+O [contrato Protobuf](../engine/rpc/batuta.proto) e o [OpenAPI](../engine/openapi.json) definem as operações. A extensão registra o manifesto com `op=register` ao iniciar e a cada 30 segundos. Após 90 segundos o console indica falta de contato. `GET /api/extensions` lista as instalações para administradores. Uma credencial fixa um manifesto e sua versão. Mudanças nas ações (inclusive habilitar aprovações depois do primeiro registro) exigem nova credencial, novas associações de secrets e nova versão do workflow. Revogar a credencial bloqueia novas interações. O administrador autoriza as filas ao criar a credencial e seleciona a instalação ao publicar. A extensão é confiável para informar a identidade do usuário. O motor confere workspace, participante, recibo e tentativa.
+
+The [Protobuf contract](../engine/rpc/batuta.proto) and [OpenAPI](../engine/openapi.json) define the operations. The worker submits `op=register` on startup and every 30 seconds. After 90 seconds the console marks it offline. Admins can list installations with `GET /api/extensions`. Each credential pins one immutable manifest. Changing actions (including enabling approvals later) requires a new credential, secret bindings and workflow version. Revocation blocks further interactions. Admins grant queues at credential creation and choose the installation at publication. The extension is trusted to identify users. The engine checks the workspace, recipient, receipt and attempt.
+
+- `claim` reserva uma DM por 30 segundos e entrega a configuração da etapa à instalação vinculada. / Reserve a DM for 30 seconds and return step settings to its bound installation.
+- `delivered` confirma o envio sem manter o worker ocupado. / Confirm delivery and release the worker.
+- `vote` recebe task, workspace, recipient, receipt e decision. Retorna pending, approved ou rejected. / Supply task, workspace, recipient, receipt and decision. Returns pending, approved or rejected.
+
+## Piloto local / Local pilot
+
+1. Configure `BATUTA_SETTINGS_KEY` no motor com o resultado de `openssl rand -base64 32`. Guarde a chave separada do banco e compartilhe a mesma chave entre réplicas. Perder ou substituir a chave torna os valores anteriores ilegíveis. A rotação do valor no console não troca a chave mestra.
+2. Publique [workflow.json](../examples/slack/workflow.json) em `PUT /api/workflows/notify/1`. Em **Configuração → Credenciais de workers**, crie uma credencial para a fila `slack-send` sem domínio. Guarde o token em `BATUTA_EXTENSION_TOKEN` no serviço externo.
+3. Em **Configuração → Variáveis e secrets**, selecione essa credencial, workflow `notify`, etapa `send`. Adicione uma variável `SLACK_CHANNEL` com o ID do canal e um secret `SLACK_BOT_TOKEN` com o token do bot com permissão chat:write e acesso ao canal. A configuração vale para todas as versões desse workflow com o mesmo ID de etapa. Use uma credencial por integração.
+4. Defina `BATUTA_URL` no serviço externo, por exemplo `grpcs://engine.example.org:9443` ou `https://engine.example.org`, com o servidor correspondente habilitado. Execute os comandos abaixo na raiz. Ao iniciar o workflow com `{"input":{"text":"Olá"}}` o bot enviará uma mensagem real. A saída ts identifica a mensagem. Para habilitar aprovações, configure o token do aplicativo antes do primeiro registro, conforme a seção abaixo.
+
+1. Set the engine's `BATUTA_SETTINGS_KEY` to the output of `openssl rand -base64 32`. Store it separately from the database and share it across replicas. Losing or replacing the key makes previous values unreadable. Console value rotation does not rotate the master key.
+2. Publish [workflow.json](../examples/slack/workflow.json) at `PUT /api/workflows/notify/1`. Under **Configuração → Credenciais de workers**, issue a credential for queue `slack-send` with no domain. Store the token in the external service's `BATUTA_EXTENSION_TOKEN`.
+3. Under **Configuração → Variáveis e secrets**, select that credential, workflow `notify`, step `send`. Set variable `SLACK_CHANNEL` to the channel ID and secret `SLACK_BOT_TOKEN` to a bot token with chat:write and channel access. This applies to every version with that workflow and step ID. Use a dedicated credential per integration.
+4. Set the service's `BATUTA_URL` to e.g. `grpcs://engine.example.org:9443` or `https://engine.example.org` with the corresponding server enabled. Run the commands below from the repository root. Starting the workflow with `{"input":{"text":"Hello"}}` sends a real message. Its timestamp is returned as ts. To enable approvals, supply the app token before the first registration as described below.
+
+```sh
+docker build -f examples/slack/Dockerfile -t batuta-slack:pilot .
+docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN batuta-slack:pilot
+```
+
+### Teste sem enviar mensagens / Offline Slack test
+
+```sh
+out="$(mktemp -d)"
+go -C engine build -o "$out/engine" .
+BATUTA_TEST_ENGINE="$out/engine" go -C examples/slack test -count=1 -v ./...
+```
+
+O teste sobe um motor local descartável e um servidor HTTP que simula o Slack. A extensão roda no processo de teste. Os dois transportes usam o mesmo workflow. Não é necessário configurar um bot.
+
+The test starts a disposable local engine and a mock HTTP Slack server. The extension runs in the test process. Both transports exercise the same workflow. No bot setup is needed.
