@@ -518,25 +518,27 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 
 	var run *Run
 	var status = 201
-	update := a.store.updateExecution
-	if key != "" {
-		update = a.store.update
-	}
 	idKey := ""
 	if key != "" {
 		idKey = fmt.Sprintf("%s/%d/%s", name, v, key)
 	}
-	apply := func(s *State) error {
-		if key != "" && s.Idempotency[idKey] != "" {
-			run = s.Runs[s.Idempotency[idKey]]
-			if run != nil {
-				if run.StartFingerprint != "" && run.StartFingerprint != fingerprint {
-					return problem(409, "a chave já foi usada com outra entrada")
-				}
-				status = 200
-				return nil
+	apply := func(s *State, lookup startLookup) error {
+		if key != "" {
+			prior, found, err := lookup(idKey)
+			if err != nil {
+				return err
 			}
-			return problem(410, "a execução associada à chave de idempotência foi removida")
+			if found {
+				run = prior
+				if run != nil {
+					if run.StartFingerprint != "" && run.StartFingerprint != fingerprint {
+						return problem(409, "a chave já foi usada com outra entrada")
+					}
+					status = 200
+					return nil
+				}
+				return problem(410, "a execução associada à chave de idempotência foi removida")
+			}
 		}
 		d, ok := s.definition(name, v, false)
 		if !ok {
@@ -556,10 +558,10 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 		s.audit(actor, "run.start", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), run.ID)
 		return nil
 	}
-	if handled, err := a.store.startIndependent(name, v, idKey, apply); handled || err != nil {
+	if handled, err := a.store.startIndependent(name, v, idKey, func(s *State) error { return apply(s, s.lookupStart) }); handled || err != nil {
 		return run, status, err
 	}
-	err := update(apply)
+	err := a.store.updateStart(apply)
 	return run, status, err
 }
 

@@ -66,7 +66,7 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		return nil, err
 	}
 	var run *Run
-	err := a.store.update(func(s *State) error {
+	err := a.store.updateStart(func(s *State, lookup startLookup) error {
 		var definition Definition
 		var err error
 		if request.Workflow != nil {
@@ -89,7 +89,11 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		}
 		idKey := fmt.Sprintf("%s/%d/%s", definition.Name, definition.Version, request.IdempotencyKey)
 		if request.IdempotencyKey != "" {
-			if prior := s.Runs[s.Idempotency[idKey]]; prior != nil {
+			prior, _, err := lookup(idKey)
+			if err != nil {
+				return err
+			}
+			if prior != nil {
 				if request.Strategy == "FAIL" || (request.Strategy == "FAIL_ON_RUNNING" && !final(prior.Status)) {
 					return problem(409, "a chave já está associada a uma execução")
 				}
