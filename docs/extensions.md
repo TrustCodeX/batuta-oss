@@ -25,8 +25,8 @@ An extension runs in a separate process or container. Authors choose binary Prot
 5. Publish and start with `{"input":{"text":"Approve the test deployment?"}}` only for authorized recipients. Review votes in the task attempt and audit history. Retry the click on a transient write error. The engine accepts one vote per member per attempt.
 
 ```sh
-docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0
-docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0
+docker pull docker.io/trustcodex/batuta-engine:slack-v0.32.0
+docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.32.0
 ```
 
 | Política / Policy | Critério / Rule |
@@ -119,6 +119,6 @@ The claim response includes the run ID, workflow, version, step, attempt, deadli
 3. Replace both credential placeholders with the installation credential ID. Use the numeric bot ID from `getMe` as workspace and user IDs as approvers. Save the same `TELEGRAM_BOT_TOKEN` as a secret for each step and credential. Add `TELEGRAM_CHAT_ID` as an environment variable on notify only. Publish and start with `{"input":{"text":"Approve this operation?"}}`. Only participants in their own private chat can vote.
 
 ```sh
-docker build -t batuta-telegram:pilot examples/telegram
-docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN batuta-telegram:pilot
+docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.0
+docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.0
 ```

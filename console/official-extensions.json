@@ -14,8 +14,8 @@
       "Em Variáveis e secrets, cadastre SLACK_BOT_TOKEN com chat:write para cada etapa. Para notificações, defina também SLACK_CHANNEL. Use IDs de workspace e membros nas aprovações."
     ],
     "commands": [
-      "docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0",
-      "docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0"
+      "docker pull docker.io/trustcodex/batuta-engine:slack-v0.32.0",
+      "docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.32.0"
     ]
   },
   {
@@ -28,13 +28,13 @@
     "setup": [
       "Crie um bot exclusivo com @BotFather. Cada aprovador deve enviar /start ao bot. Use apenas uma instância e mantenha o bot sem webhook.",
       "Gere uma credencial para a fila telegram-send sem domínio e use o token em BATUTA_EXTENSION_TOKEN.",
-      "Exporte BATUTA_URL com a origem HTTPS do console e TELEGRAM_BOT_TOKEN com o token do bot. Execute os comandos na raiz do repositório.",
+      "Exporte BATUTA_URL com a origem HTTPS do console e TELEGRAM_BOT_TOKEN com o token do bot. Execute os comandos abaixo.",
       "Em Variáveis e secrets, salve TELEGRAM_BOT_TOKEN como secret para cada etapa e credencial. Na etapa de notificação, defina TELEGRAM_CHAT_ID como variável.",
       "Na aprovação, use o ID numérico do bot como workspace e os IDs numéricos dos usuários como aprovadores. Use examples/telegram/workflow.json como exemplo."
     ],
     "commands": [
-      "docker build -t batuta-telegram:pilot examples/telegram",
-      "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN batuta-telegram:pilot"
+      "docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.0",
+      "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.0"
     ]
   }
 ]
