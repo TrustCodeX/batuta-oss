@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -25,6 +25,16 @@ def click(data, actor=USER):
 
 
 class Unit(unittest.TestCase):
+    @patch("worker.build_opener")
+    def test_client_identity(self, opener):
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = b"{}"
+        w = Worker("https://engine", "token", BOT)
+        w.exchange("claim")
+        request = opener.return_value.open.call_args.args[0]
+        self.assertTrue(request.get_header("User-agent").startswith("Batuta-Telegram/"))
+        self.assertNotIn(BOT, request.get_header("User-agent"))
+        self.assertEqual(request.get_header("Authorization"), "Bearer token")
+
     def test_transport(self):
         for address in ["http://public.example", "https://user@host", "https://host/path"]:
             with self.assertRaises(ValueError):
@@ -94,7 +104,8 @@ class Integration(unittest.TestCase):
             if step == "notify":
                 self.api("settings/TELEGRAM_CHAT_ID", dict(scope, kind="env", value="-321"), "PUT")
         wf = Path(__file__).with_name("workflow.json").read_text().replace("WORKER_CREDENTIAL_ID", cred["id"])
-        self.api("workflows/chat/1", json.loads(wf), "PUT")
+        self.workflow = json.loads(wf)
+        self.api("workflows/chat/1", self.workflow, "PUT")
 
     def fake(self, method, **params):
         if method == "getMe":
@@ -111,6 +122,33 @@ class Integration(unittest.TestCase):
         else:
             self.assertEqual(method, "answerCallbackQuery")
         return True
+
+    def test_three_approvers(self):
+        cases = [("all", "AAA", "COMPLETED"), ("all", "R", "FAILED"),
+                 ("majority", "ARA", "COMPLETED"), ("majority", "RR", "FAILED"),
+                 ("any", "RRA", "COMPLETED"), ("any", "RRR", "FAILED")]
+        for version, (policy, votes, expected) in enumerate(cases, start=2):
+            with self.subTest(policy=policy, votes=votes):
+                self.messages.clear()
+                self.workflow["steps"][1]["extension"].update(
+                    policy=policy, approvers=[str(USER + n) for n in range(3)])
+                path = "workflows/chat/" + str(version)
+                self.api(path, self.workflow, "PUT")
+                run = self.api(path + "/start", {"input": {"text": "Test"}})
+                self.w.notify()
+                for _ in range(3):
+                    self.w.dispatch()
+                self.assertEqual({m["chat_id"] for m in self.messages[1:]}, {USER, USER+1, USER+2})
+                for index, vote in enumerate(votes):
+                    msg = self.messages[index+1]
+                    buttons = msg["reply_markup"]["inline_keyboard"][0]
+                    query = click(buttons[int(vote == "R")]["callback_data"], msg["chat_id"])
+                    self.w.vote(query)
+                    with self.assertRaises(HTTPError) as error:
+                        self.w.vote(query)
+                    error.exception.close()
+                    result = self.api("runs/" + run["id"])
+                    self.assertEqual(result["status"], expected if index+1 == len(votes) else "RUNNING")
 
     def test_roundtrip(self):
         for index, status in enumerate(["COMPLETED", "FAILED"]):
