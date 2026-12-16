@@ -112,4 +112,13 @@ message ExtensionResponse {
   google.protobuf.Struct input = 6;
   SettingsResponse settings = 7;
   string outcome = 8;
+  // Set by the engine on an approval claim. Never derived from workflow input.
+  string run = 9;
+  string workflow = 10;
+  int32 version = 11;
+  string step = 12;
+  int32 attempt = 13;
+  string deadline = 14; // RFC 3339
+  string policy = 15;
+  int32 participants = 16;
 }

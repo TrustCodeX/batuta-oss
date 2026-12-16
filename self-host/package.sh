@@ -34,5 +34,9 @@ if [[ -n "${BATUTA_SLACK_DIGEST:-}" ]]; then
   [[ $BATUTA_SLACK_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
   printf 'docker.io/trustcodex/batuta-engine:slack-%s@%s\n' "$version" "$BATUTA_SLACK_DIGEST" >> "$destination/images.txt"
 fi
+if [[ -n "${BATUTA_TELEGRAM_DIGEST:-}" ]]; then
+  [[ $BATUTA_TELEGRAM_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+  printf 'docker.io/trustcodex/batuta-engine:telegram-%s@%s\n' "$version" "$BATUTA_TELEGRAM_DIGEST" >> "$destination/images.txt"
+fi
 tar -czf "$destination/$bundle.tar.gz" -C "$package" "$bundle"
 (cd "$destination" && sha256sum "$bundle.tar.gz" images.txt > SHA256SUMS)

@@ -65,12 +65,12 @@ jobs:
           set -euo pipefail
           mkdir -p images bundle
           docker buildx create --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" --use
-          for component in engine console slack; do
+          for component in engine console slack telegram; do
             image="docker.io/trustcodex/batuta-$component:$VERSION"
             args=("$component")
-            if [[ "$component" == slack ]]; then
-              image="docker.io/trustcodex/batuta-engine:slack-$VERSION"
-              args=(-f examples/slack/Dockerfile .)
+            if [[ "$component" == slack || "$component" == telegram ]]; then
+              image="docker.io/trustcodex/batuta-engine:$component-$VERSION"
+              if [[ "$component" == slack ]]; then args=(-f examples/slack/Dockerfile .); else args=(examples/telegram); fi
             fi
             archive="images/$component.oci.tar"
             docker buildx build --platform linux/amd64,linux/arm64 --target runner-prod \
@@ -84,7 +84,8 @@ jobs:
             printf 'sha256:%s\n' "$(sha256sum "images/$component.index.json" | cut -d ' ' -f 1)" > "images/$component.digest"
           done
           BATUTA_SLACK_DIGEST=$(cat images/slack.digest)
-          export BATUTA_SLACK_DIGEST
+          BATUTA_TELEGRAM_DIGEST=$(cat images/telegram.digest)
+          export BATUTA_SLACK_DIGEST BATUTA_TELEGRAM_DIGEST
           self-host/package.sh "$VERSION" "$(cat images/engine.digest)" "$(cat images/console.digest)" bundle
 
       - name: Smoke test both image architectures before publishing
@@ -94,13 +95,17 @@ jobs:
           set -euo pipefail
           tar -xzf "bundle/batuta-self-host-$VERSION.tar.gz"
           for arch in amd64 arm64; do
-            for component in engine console slack; do
+            for component in engine console slack telegram; do
               archive="$RUNNER_TEMP/batuta-$component-$arch.tar"
               skopeo --override-os linux --override-arch "$arch" copy --format v2s2 \
                 "oci-archive:images/$component.oci.tar" "docker-archive:$archive:batuta-$component:$arch"
               docker image load --input "$archive"
               rm "$archive"
             done
+            result=0
+            docker run --platform "linux/$arch" --rm --network none "batuta-telegram:$arch" >"$RUNNER_TEMP/telegram.log" 2>&1 || result=$?
+            test "$result" = 1
+            grep -F 'Check bot, webhook and Batuta configuration' "$RUNNER_TEMP/telegram.log"
             result=0
             docker run --platform "linux/$arch" --rm --network none "batuta-slack:$arch" >"$RUNNER_TEMP/slack.log" 2>&1 || result=$?
             test "$result" = 1
@@ -158,10 +163,10 @@ jobs:
           printf '%s' "$DOCKERHUB_TOKEN" |
             skopeo login --authfile "$auth_file" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           unset DOCKERHUB_TOKEN
-          for component in engine console slack; do
+          for component in engine console slack telegram; do
             archive="oci-archive:images/$component.oci.tar"
             target="docker://docker.io/trustcodex/batuta-$component:$VERSION"
-            if [[ "$component" == slack ]]; then target="docker://docker.io/trustcodex/batuta-engine:slack-$VERSION"; fi
+            if [[ "$component" == slack || "$component" == telegram ]]; then target="docker://docker.io/trustcodex/batuta-engine:$component-$VERSION"; fi
             expected=$(cat "images/$component.digest")
             skopeo inspect --raw "$archive" > "$auth_dir/source"
             [[ "sha256:$(sha256sum "$auth_dir/source" | cut -d ' ' -f 1)" == "$expected" ]]
@@ -207,6 +212,7 @@ jobs:
           trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           ./init.sh
           docker pull "$(grep batuta-engine:slack- ../bundle/images.txt)"
+          docker pull "$(grep batuta-engine:telegram- ../bundle/images.txt)"
           docker compose pull
           ../self-host/smoke.sh "$VERSION" "$GITHUB_SHA"
 

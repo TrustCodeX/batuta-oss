@@ -3981,7 +3981,19 @@
             }
           }
         },
-        "operationId": "getApiAuthLogin"
+        "operationId": "getApiAuthLogin",
+        "parameters": [
+          {
+            "name": "continue",
+            "in": "query",
+            "description": "Fragmento local do console após login, como #/runs/abc.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^#/"
+            }
+          }
+        ]
       }
     },
     "/api/auth/callback": {
@@ -12240,6 +12252,31 @@
               "rejected",
               "pending"
             ]
+          },
+          "run": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "participants": {
+            "type": "integer"
           }
         }
       },

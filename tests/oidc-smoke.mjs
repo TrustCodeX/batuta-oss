@@ -12,10 +12,10 @@ const browser = await chromium.launch({
   headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 
-async function signIn(name) {
+async function signIn(name, destination = "") {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(base);
+  await page.goto(base + destination);
   await page.getByRole("link", { name: "Entrar com Example Identity" }).click();
   await page.waitForURL(provider + "/realms/batuta-test/protocol/openid-connect/auth?**");
   const auth = new URL(page.url());
@@ -55,7 +55,11 @@ try {
   assert.equal((await admin.page.request.get(base + "/api/session")).status(), 401);
   await admin.context.close();
 
-  const viewer = await signIn("consulta");
+  const link = "/#/runs/" + human.id;
+  const viewer = await signIn("consulta", link);
+  await viewer.page.waitForURL(base + link);
+  await viewer.page.locator('batuta-flow [data-ref="decidir"][data-status="WAITING"]').waitFor();
+  await viewer.page.getByRole("link", { name: "Workflows", exact: true }).click();
   await viewer.page.getByRole("heading", { name: "Workflows", exact: true }).waitFor();
   assert.equal((await (await viewer.page.request.get(base + "/api/session")).json()).role, "viewer");
   assert.equal(await viewer.page.getByRole("link", { name: "+ Novo workflow" }).count(), 0);

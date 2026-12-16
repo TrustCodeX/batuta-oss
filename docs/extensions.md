@@ -25,8 +25,8 @@ An extension runs in a separate process or container. Authors choose binary Prot
 5. Publish and start with `{"input":{"text":"Approve the test deployment?"}}` only for authorized recipients. Review votes in the task attempt and audit history. Retry the click on a transient write error. The engine accepts one vote per member per attempt.
 
 ```sh
-docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0
-docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0
+docker pull docker.io/trustcodex/batuta-engine:slack-v0.32.0
+docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.32.0
 ```
 
 | Política / Policy | Critério / Rule |
@@ -99,3 +99,26 @@ BATUTA_TEST_ENGINE="$out/engine" go -C examples/slack test -count=1 -v ./...
 O teste sobe um motor local descartável e um servidor HTTP que simula o Slack. A extensão roda no processo de teste. Os dois transportes usam o mesmo workflow. Não é necessário configurar um bot.
 
 The test starts a disposable local engine and a mock HTTP Slack server. The extension runs in the test process. Both transports exercise the same workflow. No bot setup is needed.
+
+## Contexto da aprovação / Approval context
+
+A resposta de `claim` inclui `run`, `workflow`, `version`, `step`, `attempt`, `deadline` (UTC), `policy` e `participants` (quantidade). Essas informações vêm do motor. O texto continua sob controle do autor do workflow. Evite dados sensíveis na mensagem. O link abre a execução com as permissões de quem faz login. Para o Slack, defina `BATUTA_CONSOLE_URL=https://console.example.org` no worker quando usar gRPC ou quando a URL pública for diferente de `BATUTA_URL`.
+
+The claim response includes the run ID, workflow, version, step, attempt, deadline (UTC), voting policy and participant count. The engine supplies this context. Workflow authors control the message text and should avoid sensitive data. The link opens the run using the signed-in user's permissions. For Slack, set `BATUTA_CONSOLE_URL=https://console.example.org` on the worker when using gRPC or a different public console origin.
+
+## Telegram
+
+[Worker em Python / Python worker](../examples/telegram/worker.py) · [Workflow](../examples/telegram/workflow.json) · [Bot API](https://core.telegram.org/bots/api#getupdates)
+
+1. Crie um bot exclusivo com [@BotFather](https://t.me/BotFather). Cada aprovador deve enviar `/start` ao bot. Antes de iniciar o worker, identifique o ID de cada remetente em `message.from.id` e o do chat em `message.chat.id` na resposta de `getUpdates`. Confira as identidades com os participantes. Mantenha uma única instância. O worker recusa bots com webhook.
+2. Configure a chave do motor e gere uma credencial exclusiva para a fila `telegram-send` sem domínio. Exporte `BATUTA_EXTENSION_TOKEN`, `BATUTA_URL` (origem HTTPS do console) e `TELEGRAM_BOT_TOKEN`. O container usa o token do bot para receber cliques antes de existir uma execução.
+3. No exemplo, substitua as duas credenciais pelo ID da instalação. Em workspace, use o ID numérico retornado por `getMe`. Em approvers, informe IDs de usuários. Salve o mesmo `TELEGRAM_BOT_TOKEN` como secret para cada etapa na credencial selecionada e a variável `TELEGRAM_CHAT_ID` apenas em notify. Publique e inicie com `{"input":{"text":"Autorizar a operação?"}}`. Os botões de voto só funcionam na conversa privada do participante.
+
+1. Create a dedicated bot with [@BotFather](https://t.me/BotFather). Have each approver send `/start`. Before starting the worker, inspect `message.from.id` and `message.chat.id` from `getUpdates`. Verify identities with participants. Use one instance. The worker refuses bots with a webhook.
+2. Configure the engine settings key and issue a dedicated worker credential for `telegram-send` without a domain. Export `BATUTA_EXTENSION_TOKEN`, `BATUTA_URL` (HTTPS console origin) and `TELEGRAM_BOT_TOKEN`. The container needs the bot token to listen for clicks before any run starts.
+3. Replace both credential placeholders with the installation credential ID. Use the numeric bot ID from `getMe` as workspace and user IDs as approvers. Save the same `TELEGRAM_BOT_TOKEN` as a secret for each step and credential. Add `TELEGRAM_CHAT_ID` as an environment variable on notify only. Publish and start with `{"input":{"text":"Approve this operation?"}}`. Only participants in their own private chat can vote.
+
+```sh
+docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.0
+docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.0
+```

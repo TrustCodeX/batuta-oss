@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -50,6 +52,32 @@ type invitation struct {
 	Receipt string `json:"receipt"`
 }
 
+func (w worker) consoleLink(run string) string {
+	base := strings.TrimSuffix(os.Getenv("BATUTA_CONSOLE_URL"), "/")
+	if base == "" {
+		base = w.base
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" ||
+		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) || run == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/#/runs/" + url.PathEscape(run)
+}
+
+func (w worker) approvalContext(c *rpc.ExtensionResponse) map[string]any {
+	policy := map[string]string{"any": "uma aprovação", "all": "unanimidade", "majority": "maioria"}[c.Policy]
+	details := fmt.Sprintf("%s v%d · %s · tentativa %d\nVotação por %s (%d) · execução %s", c.Workflow, c.Version, c.Step, c.Attempt, policy, c.Participants, c.Run)
+	elements := []any{map[string]string{"type": "plain_text", "text": details}}
+	if deadline, err := time.Parse(time.RFC3339, c.Deadline); err == nil {
+		elements = append(elements, map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("Prazo <!date^%d^{date_short_pretty} às {time}|%s>", deadline.Unix(), deadline.UTC().Format("02/01/2006 15:04 UTC"))})
+	}
+	if link := w.consoleLink(c.Run); link != "" {
+		elements = append(elements, map[string]string{"type": "mrkdwn", "text": "<" + link + "|Abrir execução no Batuta>"})
+	}
+	return map[string]any{"type": "context", "elements": elements}
+}
+
 func (w worker) dispatch(ctx context.Context, api string) (bool, error) {
 	claim, err := w.exchange(ctx, &rpc.ExtensionRequest{Op: "claim"})
 	if err != nil || claim.Task == "" {
@@ -75,6 +103,9 @@ func (w worker) dispatch(ctx context.Context, api string) (bool, error) {
 		map[string]any{"type": "section", "text": map[string]string{"type": "plain_text", "text": text}},
 		map[string]any{"type": "actions", "elements": []any{button("approved", "Aprovar", "primary"), button("rejected", "Rejeitar", "danger")}},
 	}
+	if claim.Run != "" {
+		blocks = append(blocks[:1], w.approvalContext(claim), blocks[1])
+	}
 	var sent struct{ OK bool }
 	if err = post(ctx, api+"chat.postMessage", token, map[string]any{"channel": claim.Recipient, "text": text, "mrkdwn": false, "blocks": blocks}, &sent); err != nil || !sent.OK {
 		return false, errors.New("delivery failed")
@@ -89,6 +120,7 @@ type envelope struct {
 	Payload struct {
 		Type       string
 		Team, User struct{ ID string }
+		Message    struct{ Blocks []json.RawMessage }
 		URL        string `json:"response_url"`
 		Actions    []struct {
 			ID    string `json:"action_id"`
@@ -114,14 +146,22 @@ func (w worker) handleClick(ctx context.Context, event envelope) (string, error)
 	return response.Outcome, nil
 }
 
-func updateMessage(ctx context.Context, address, outcome string) {
+func updateMessage(ctx context.Context, address, outcome string, original []json.RawMessage) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Host != "hooks.slack.com" || u.User != nil || !strings.HasPrefix(u.Path, "/actions/") {
 		return
 	}
 	msg := map[string]string{"approved": "Solicitação aprovada.", "rejected": "Solicitação rejeitada.", "pending": "Voto registrado. Aguardando os demais votos."}[outcome]
 	if msg != "" {
-		if err := post(ctx, address, "", map[string]any{"replace_original": true, "text": msg, "blocks": []any{}}, nil); err != nil {
+		blocks := []any{}
+		for _, raw := range original {
+			var block struct{ Type string }
+			if json.Unmarshal(raw, &block) == nil && (block.Type == "section" || block.Type == "context") {
+				blocks = append(blocks, raw)
+			}
+		}
+		blocks = append(blocks, map[string]any{"type": "section", "text": map[string]string{"type": "plain_text", "text": msg}})
+		if err := post(ctx, address, "", map[string]any{"replace_original": true, "text": msg, "blocks": blocks}, nil); err != nil {
 			log.Print("Slack message update failed")
 		}
 	}
@@ -151,7 +191,7 @@ func (w worker) listen(ctx context.Context, conn *websocket.Conn) error {
 			log.Print("Slack interaction refused or unavailable")
 			continue
 		}
-		go updateMessage(ctx, event.Payload.URL, outcome)
+		go updateMessage(ctx, event.Payload.URL, outcome, event.Payload.Message.Blocks)
 	}
 }
 

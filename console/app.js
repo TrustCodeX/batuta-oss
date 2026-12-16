@@ -131,9 +131,10 @@ async function signOut(event) {
 }
 
 function login() {
+  const destination = location.hash.startsWith("#/") ? "?continue=" + encodeURIComponent(location.hash) : "";
   app.innerHTML = '<div class="login-wrap"><section class="login"><div class="brand"><span class="mark" aria-hidden="true"></span>Batuta</div>' +
     '<h1>Acessar o console</h1>' +
-    (oidcReady ? '<a class="button primary identity-login" href="/api/auth/login">Entrar com ' + escape(oidcProviderName) + '</a>' :
+    (oidcReady ? '<a class="button primary identity-login" href="/api/auth/login' + escape(destination) + '">Entrar com ' + escape(oidcProviderName) + '</a>' :
       oidcEnabled ? '<p class="dim">O provedor OIDC está iniciando ou temporariamente indisponível.</p>' : "") +
     (loginError ? '<p class="form-error" role="alert">' + escape(loginError) + '</p>' : "") +
     (localEnabled ? '<form class="stack" data-local-login><label>Usuário<input name="username" autocomplete="username" required></label>' +
