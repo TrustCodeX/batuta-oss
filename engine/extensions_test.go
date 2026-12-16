@@ -142,6 +142,62 @@ func exerciseExtension(t *testing.T, open func() (*Store, error)) {
 		t.Fatal(err)
 	}
 	request(c.Token, vote(late, "approved"), 409)
+	// A single decision can span unrelated installations, even with overlapping local IDs.
+	third := create("third")
+	post(third.Token, strings.ReplaceAll(register, "chat", "future"), 200)
+	mixed := "/api/workflows/mixed/1"
+	a := extensionChannel{Credential: c.ID, ID: "chat", Action: "ask", Version: "1.0.0", Workspace: "T1", Approvers: []string{"same"}}
+	b := extensionChannel{Credential: third.ID, ID: "future", Action: "ask", Version: "1.0.0", Workspace: "T1", Approvers: []string{"same", "user2"}}
+	bind := &extensionBinding{Policy: "majority", Channels: []extensionChannel{a, b}}
+	publish := func(want int) {
+		body, _ := json.Marshal(Definition{Steps: []Step{{ID: "approve", Type: "HUMAN", Timeout: 300, Extension: bind}}})
+		call(t, h, "PUT", mixed, testAdmin, string(body), want)
+	}
+	bind.Channels[1].Action = "send"
+	publish(400)
+	bind.Channels[1] = a
+	bind.Channels[1].Credential = other.ID
+	publish(400)
+	bind.Channels[1] = b
+	bind.Channels[1].Version = "9.0.0"
+	publish(400)
+	bind.Channels[1] = b
+	bind.Channels[1].Approvers = make([]string, 50)
+	for i := range bind.Channels[1].Approvers {
+		bind.Channels[1].Approvers[i] = newID()
+	}
+	publish(400)
+	bind.Channels[1] = b
+	publish(201)
+	for _, cred := range []issuedWorkerCredential{c, third} {
+		call(t, h, "PUT", "/api/settings/CHANNEL", testAdmin, `{"workflow":"mixed","credential":"`+cred.ID+`","step":"approve","kind":"env","value":"`+cred.ID+`"}`, 200)
+	}
+	mixRun := parse[Run](t, call(t, h, "POST", mixed+"/start", testAdmin, "{}", 201))
+	first, second := claim(c.Token), claim(third.Token)
+	if first.Task == "" || first.Task != second.Task || first.Receipt == second.Receipt || first.Participants != 3 || second.Participants != 3 || first.Settings.Env["CHANNEL"] != c.ID || second.Settings.Env["CHANNEL"] != third.ID {
+		t.Fatal("claims not isolated")
+	}
+	request(c.Token, vote(second, "approved"), 403)
+	request(other.Token, vote(first, "approved"), 403)
+	delivered := vote(first, "approved")
+	delivered["op"] = "delivered"
+	request(third.Token, delivered, 409)
+	request(c.Token, delivered, 200)
+	pendingResult := parse[*rpc.ExtensionResponse](t, request(c.Token, vote(first, "approved"), 200))
+	if pendingResult.Outcome != "pending" {
+		t.Fatal("premature approval")
+	}
+	restart()
+	request(c.Token, vote(first, "approved"), 409)
+	request(third.Token, vote(second, "approved"), 200)
+	if claim(third.Token).Task != "" {
+		t.Fatal("delivery after decision")
+	}
+	decided := parse[Run](t, call(t, h, "GET", "/api/runs/"+mixRun.ID, testAdmin, "", 200))
+	votes := last(&decided, "approve").Approval.Votes
+	if decided.Status != "COMPLETED" || votes["chat/T1/same"] != "approved" || votes["future/T1/same"] != "approved" {
+		t.Fatal("missing votes after restart")
+	}
 	worker := "/api/workflows/notification/1"
 	call(t, h, "PUT", worker, testAdmin, `{"steps":[{"id":"send","type":"WORKER","queue":"notify","extension":{"id":"chat","credential":"`+c.ID+`","action":"send","version":"1.0.0"}}]}`, 201)
 	call(t, h, "POST", worker+"/start", testAdmin, "{}", 201)
@@ -162,13 +218,13 @@ func TestApprovalThresholds(t *testing.T) {
 	} {
 		s := emptyState()
 		now := time.Now()
-		b := &extensionBinding{ID: "example", Workspace: "T", Policy: row.policy, Approvers: []string{"a", "b"}}
+		b := &extensionBinding{Policy: row.policy, extensionChannel: extensionChannel{ID: "example", Workspace: "T", Approvers: []string{"a", "b"}}}
 		step := Step{ID: "ask", Type: "HUMAN", Extension: b, Timeout: 60}
 		run := s.start(Definition{Name: "vote", Version: 1, Steps: []Step{step}}, Object{}, "", "", "", now)
 		s.advance(run, now)
 		task := last(run, "ask")
 		task.Approval.Deliveries = map[string]delivery{"a": {Digest: cookieDigest("receipt")}}
-		if err := s.vote(run, task, step, &rpc.ExtensionRequest{Recipient: "a", Decision: row.decision, Receipt: "receipt"}, now, &rpc.ExtensionResponse{}); err != nil || run.Status != row.want {
+		if err := s.vote(run, task, step, b.extensionChannel, &rpc.ExtensionRequest{Recipient: "a", Decision: row.decision, Receipt: "receipt"}, now, &rpc.ExtensionResponse{}); err != nil || run.Status != row.want {
 			t.Errorf("%v got %s %v", row, run.Status, err)
 		}
 	}

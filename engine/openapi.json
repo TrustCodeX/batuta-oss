@@ -12104,8 +12104,9 @@
           "actions"
         ]
       },
-      "ExtensionBinding": {
+      "ApprovalChannel": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -12126,21 +12127,96 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
-          },
-          "policy": {
-            "enum": [
-              "any",
-              "all",
-              "majority"
-            ]
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
           }
         },
         "required": [
           "id",
           "version",
           "credential",
-          "action"
+          "action",
+          "workspace",
+          "approvers"
+        ]
+      },
+      "ExtensionBinding": {
+        "description": "Uma instalação ou uma votação HUMAN com 2 a 50 canais e até 50 contas no total. Cada conta é identificada por extensão, workspace e ID. Uma política e um prazo valem para todos os canais.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "credential": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "workspace": {
+                "type": "string"
+              },
+              "approvers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 50,
+                "uniqueItems": true
+              },
+              "policy": {
+                "enum": [
+                  "any",
+                  "all",
+                  "majority"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "credential",
+              "action"
+            ],
+            "not": {
+              "required": [
+                "channels"
+              ]
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "policy",
+              "channels"
+            ],
+            "properties": {
+              "policy": {
+                "enum": [
+                  "any",
+                  "all",
+                  "majority"
+                ]
+              },
+              "channels": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 50,
+                "items": {
+                  "$ref": "#/components/schemas/ApprovalChannel"
+                }
+              }
+            }
+          }
         ]
       },
       "ExtensionInstallation": {

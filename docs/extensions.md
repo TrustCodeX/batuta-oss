@@ -6,6 +6,45 @@ Uma extensão roda em processo ou container independente. O autor escolhe gRPC c
 
 An extension runs in a separate process or container. Authors choose binary Protobuf over gRPC or JSON over HTTP without a Go SDK requirement. Slack ships independently of the engine binary. The pilot registers WORKER and HUMAN actions with declarative text fields.
 
+## Votação multicanal e piloto e-work / Cross-channel voting and e-work pilot
+
+### Português
+
+No editor, escolha uma ação de aprovação e adicione os demais canais na mesma etapa. O [exemplo com três canais](../examples/ework/workflow.json) envia uma tarefa e depois exige três aprovações. Substitua os IDs das credenciais, workspaces e contas. Configure os secrets de Slack e Telegram conforme as respectivas seções, para a mesma etapa `approve`.
+
+- Uma etapa `HUMAN` com `extension.channels` tem pelo menos dois grupos, até 50 contas no total, um prazo e uma política. Para um só grupo, mantenha o formato original. `any` exige um sim, `all` exige todos e `majority` exige mais da metade do total. A votação termina quando atinge o mínimo ou quando ele fica impossível. O motor recusa votos tardios. Tarefas e mensagens já enviadas podem continuar visíveis.
+- Cada combinação `extensão/workspace/conta` vota uma vez por tentativa. Para um voto por pessoa, inclua apenas uma conta dela. O Batuta não vincula identidades entre serviços. O painel e a auditoria mostram os votos. A saída `actor` identifica o voto decisivo.
+- Qualquer extensão pode registrar uma ação `HUMAN` e usar `claim`, `delivered` e `vote` por HTTP ou gRPC. Cada entrega informa o total global e recebe seu próprio recibo. Todas as extensões veem a entrada comum, que precisa satisfazer os campos obrigatórios de todas as ações. Guarde dados privados nos secrets da credencial correspondente.
+
+**Configuração do e-work**
+
+1. Ative `BATUTA_SETTINGS_KEY` no motor. Crie uma credencial exclusiva para a fila `ework-send` sem domínio. Exporte `BATUTA_EXTENSION_TOKEN` e a origem HTTPS do console em `BATUTA_URL`. Defina `EWORK_URL` com a origem HTTPS do host, `EWORK_GATEWAY_KEY` com o token do gateway da organização e `EWORK_WORKSPACE` com o identificador estável escolhido para essa organização. Use o mesmo identificador no workflow.
+2. Obtenha consentimento para receber essas tarefas com visibilidade de marcos (`milestones`). Em **Configuração → Variáveis e secrets**, na credencial e-work do workflow, defina `EWORK_TO` com o endereço da relação para `notify` e `EWORK_RECIPIENTS` com um mapa JSON como `{"user1":"alias@example.org"}` para `approve`. Use endereços distintos. Verifique a cota da relação. A confirmação do gateway indica que aceitou a oferta, que ainda pode estar na fila.
+3. Execute o container abaixo com um volume privado por instalação. Ele contém recibos sensíveis usados após reinícios. A perda do volume pode impedir votos pendentes. Publique o workflow e inicie com `{"input":{"text":"Autorizar esta entrega?"}}`.
+4. **Concluir** aprova e **recusar** rejeita. Aceitar, iniciar, falhar ou ocultar o progresso deixa o voto pendente. O conector consulta o estado da oferta. A decisão representa a caixa, inclusive seus delegados e automações. Use apenas caixas com controle de acesso adequado.
+
+### English
+
+Choose an approval action in the editor and add channels to the same step. The [three-channel example](../examples/ework/workflow.json) sends a task and then requires three approvals. Replace credential, workspace and account IDs. Follow the Slack and Telegram sections to configure both providers' secrets for the same `approve` step.
+
+- A `HUMAN` step with `extension.channels` has at least two groups, up to 50 accounts overall, one deadline and one policy. Keep the original format for a single group. `any` requires one yes, `all` requires everyone and `majority` requires more than half of all participants. Voting closes when the threshold is met or becomes unreachable. Late votes are refused. Existing messages and tasks may remain visible.
+- Each `extension/workspace/account` gets one vote per attempt. For one vote per person, list only one account per person. Batuta does not link identities across services. The run panel and audit log show votes. The output `actor` identifies the decisive voter.
+- Register a `HUMAN` action and implement `claim`, `delivered` and `vote` over HTTP or gRPC. Each delivery receives the global participant count and a separate receipt. All providers see the common input, which must satisfy every required field. Keep private values in credential-specific secrets.
+
+**Setting up e-work**
+
+1. Enable `BATUTA_SETTINGS_KEY` on the engine. Issue a dedicated worker credential for the `ework-send` queue without a domain. Export `BATUTA_EXTENSION_TOKEN` and the console HTTPS origin as `BATUTA_URL`. Set `EWORK_URL` to the host HTTPS origin, `EWORK_GATEWAY_KEY` to the organization gateway token and `EWORK_WORKSPACE` to a stable organization identifier matching the workflow.
+2. Obtain consent for these tasks with `milestones` visibility. Under the workflow's e-work credential, set the `EWORK_TO` secret on `notify` to the relationship address. Set `EWORK_RECIPIENTS` on `approve` to a JSON map such as `{"user1":"alias@example.org"}`. Use distinct addresses. Check relationship quotas. Gateway acceptance can mean the offer is still queued.
+3. Run the container below with a private volume per installation. It stores sensitive receipts across restarts. Losing it may prevent pending votes. Publish and start with `{"input":{"text":"Authorize delivery?"}}`.
+4. **Complete** to approve or **decline** to reject. Acceptance, starting work, failure and hidden progress leave the vote pending. The connector polls offer status. The vote represents the mailbox, including delegates and automation. Use only mailboxes with appropriate access controls.
+
+```sh
+docker build -t batuta-ework:pilot examples/ework
+docker run --rm --read-only -v batuta-ework:/data \
+  -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e EWORK_URL \
+  -e EWORK_GATEWAY_KEY -e EWORK_WORKSPACE batuta-ework:pilot
+```
+
 ## Aprovações no Slack / Slack approvals
 
 ### Português

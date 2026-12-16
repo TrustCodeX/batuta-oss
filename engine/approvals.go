@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"time"
 
 	"trustcode.me/batuta/engine/rpc"
@@ -15,10 +16,46 @@ type approvalState struct {
 	Votes      map[string]string   `json:"votes,omitempty"`
 	Deliveries map[string]delivery `json:"deliveries,omitempty"`
 }
+
+// Legacy definitions and persisted votes use the bare recipient ID.
+func (b *extensionBinding) targets() []extensionChannel {
+	if b.Channels != nil {
+		return b.Channels
+	}
+	return []extensionChannel{b.extensionChannel}
+}
+
+func (b *extensionBinding) count() int {
+	n := 0
+	for _, ch := range b.targets() {
+		n += len(ch.Approvers)
+	}
+	return n
+}
+
+func (ch extensionChannel) actor(user string) string { return ch.ID + "/" + ch.Workspace + "/" + user }
+
+func (b *extensionBinding) key(ch extensionChannel, user string) string {
+	if b.Channels == nil {
+		return user
+	}
+	return ch.actor(user)
+}
+
+func (b *extensionBinding) resolve(credential, workspace, user string) (extensionChannel, bool) {
+	for _, ch := range b.targets() {
+		if ch.Credential == credential && ch.Workspace == workspace && slices.Contains(ch.Approvers, user) {
+			return ch, true
+		}
+	}
+	return extensionChannel{}, false
+}
+
 type pendingDelivery struct {
 	run       *Run
 	task      *Task
 	binding   *extensionBinding
+	channel   extensionChannel
 	recipient string
 }
 
@@ -28,20 +65,27 @@ func (s *State) pendingDelivery(id string, now time.Time) *pendingDelivery {
 		if run.Status != "RUNNING" {
 			continue
 		}
+	steps:
 		for _, step := range run.Definition.Steps {
 			b := step.Extension
-			if b == nil || b.Credential != id || step.Type != "HUMAN" {
+			if b == nil || step.Type != "HUMAN" {
 				continue
 			}
 			t := last(run, step.ID)
 			if !signalEligible(t, now) || t.Approval == nil || step.totalExpired(run, now) || oldest != nil && !t.Created.Before(oldest.task.Created) {
 				continue
 			}
-			for _, user := range b.Approvers {
-				d := t.Approval.Deliveries[user]
-				if !d.Sent && !now.Before(d.Until) && t.Approval.Votes[user] == "" {
-					oldest = &pendingDelivery{run, t, b, user}
-					break
+			for _, ch := range b.targets() {
+				if ch.Credential != id {
+					continue
+				}
+				for _, user := range ch.Approvers {
+					key := b.key(ch, user)
+					d := t.Approval.Deliveries[key]
+					if !d.Sent && !now.Before(d.Until) && t.Approval.Votes[key] == "" {
+						oldest = &pendingDelivery{run, t, b, ch, user}
+						continue steps
+					}
 				}
 			}
 		}
@@ -51,7 +95,7 @@ func (s *State) pendingDelivery(id string, now time.Time) *pendingDelivery {
 
 func (p *pendingDelivery) claim(s *State, now time.Time, out *rpc.ExtensionResponse) error {
 	cfg := &rpc.SettingsResponse{Env: map[string]string{}, Secrets: map[string]string{}}
-	if err := s.readSettings(p.binding.Credential, p.run.Definition.Name, p.task.Ref, cfg); err != nil {
+	if err := s.readSettings(p.channel.Credential, p.run.Definition.Name, p.task.Ref, cfg); err != nil {
 		return err
 	}
 	input, err := rpcObject(p.task.Input)
@@ -65,13 +109,13 @@ func (p *pendingDelivery) claim(s *State, now time.Time, out *rpc.ExtensionRespo
 	out.Step = p.task.Ref
 	out.Attempt = int32(p.task.Attempt)
 	out.Policy = p.binding.Policy
-	out.Participants = int32(len(p.binding.Approvers))
+	out.Participants = int32(p.binding.count())
 	if p.task.Deadline != nil {
 		out.Deadline = p.task.Deadline.UTC().Format(time.RFC3339)
 	}
 	out.Recipient = p.recipient
-	out.Workspace = p.binding.Workspace
-	out.Action = p.binding.Action
+	out.Workspace = p.channel.Workspace
+	out.Action = p.channel.Action
 	out.Settings = cfg
 	out.Input = input
 	out.Receipt = secretID()
@@ -79,14 +123,14 @@ func (p *pendingDelivery) claim(s *State, now time.Time, out *rpc.ExtensionRespo
 	if state.Deliveries == nil {
 		state.Deliveries = map[string]delivery{}
 	}
-	state.Deliveries[p.recipient] = delivery{Digest: cookieDigest(out.Receipt), Until: now.Add(30 * time.Second)}
+	state.Deliveries[p.binding.key(p.channel, p.recipient)] = delivery{Digest: cookieDigest(out.Receipt), Until: now.Add(30 * time.Second)}
 	return nil
 }
 
-func (s *State) vote(run *Run, t *Task, step Step, req *rpc.ExtensionRequest, now time.Time, out *rpc.ExtensionResponse) error {
+func (s *State) vote(run *Run, t *Task, step Step, ch extensionChannel, req *rpc.ExtensionRequest, now time.Time, out *rpc.ExtensionResponse) error {
 	b := step.Extension
 	state := t.Approval
-	user := req.Recipient
+	user := b.key(ch, req.Recipient)
 	if req.Decision != "approved" && req.Decision != "rejected" {
 		return problem(400, "decisão inválida")
 	}
@@ -100,7 +144,7 @@ func (s *State) vote(run *Run, t *Task, step Step, req *rpc.ExtensionRequest, no
 		state.Votes = map[string]string{}
 	}
 	state.Votes[user] = req.Decision
-	actor := b.ID + "/" + b.Workspace + "/" + user
+	actor := ch.actor(req.Recipient)
 	s.appendAudit(AuditEntry{Actor: actor, AuthMethod: "extension", Action: "approval.vote", Resource: "task", Target: t.ID, RunID: run.ID, Decision: &Decision{Kind: "human", Outcome: req.Decision, Actor: actor}}, now)
 	run.note(now, t.Ref+" · "+actor+" · "+req.Decision)
 	yes := 0
@@ -109,7 +153,7 @@ func (s *State) vote(run *Run, t *Task, step Step, req *rpc.ExtensionRequest, no
 			yes++
 		}
 	}
-	total := len(b.Approvers)
+	total := b.count()
 	required := total
 	switch b.Policy {
 	case "any":

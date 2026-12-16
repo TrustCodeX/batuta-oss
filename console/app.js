@@ -436,6 +436,7 @@ const flowPortLabel = (selector, port) =>
   port === "continue" ? "Continuação" : port === -1 ? "Padrão" : selector.cases[port] || "Texto vazio";
 
 function flowNodeDetail(step, task) {
+  if (step.extension?.channels) return "Aprovação · " + step.extension.channels.map(ch => ch.id).join(" + ");
   if (step.extension) return step.extension.id + " · " + step.extension.action + " · v" + step.extension.version;
   switch (step.type) {
     case "HUMAN": return "Aprovação manual";
@@ -956,6 +957,27 @@ async function runs(root, workflowName) {
   await refresh();
 }
 
+function approvalPanel(task, run) {
+  if (!task.approval) return "";
+  const binding = run.definition.steps.find(step => step.id === task.ref)?.extension;
+  if (!binding) return "";
+  const votes = task.approval.votes || {};
+  const voters = (binding.channels || [binding]).flatMap(ch => ch.approvers.map(id => {
+    const actor = [ch.id, ch.workspace, id].join("/");
+    const key = binding.channels ? actor : id;
+    return { actor, vote: Object.hasOwn(votes, key) ? votes[key] : null };
+  }));
+  const required = binding.policy === "any" ? 1 : binding.policy === "all" ? voters.length : Math.floor(voters.length / 2) + 1;
+  const approved = voters.filter(v => v.vote === "approved").length;
+  const rejected = voters.filter(v => v.vote === "rejected").length;
+  return '<h3>Votação</h3><p>Aprovações ' + approved + ' de ' + required + ' · Rejeições ' + rejected +
+    '</p>' + voters.map(({ actor, vote }) => {
+      const label = vote === "approved" ? "Aprovou" : vote === "rejected" ? "Rejeitou" :
+        task.status === "WAITING" && run.status === "RUNNING" ? "Aguardando voto" : "Sem voto";
+      return '<p>' + escape(actor) + ' · ' + label + '</p>';
+    }).join("");
+}
+
 function taskDetail(t, run) {
   const resolve = !t.approval && ["HUMAN", "YIELD"].includes(t.type) && t.status === "WAITING" ? button("Registrar decisão", "resolve-task", "primary") : "";
   const terminal = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED"].includes(run.status);
@@ -969,8 +991,7 @@ function taskDetail(t, run) {
     [decisionKind[t.decision.kind], decisionOutcome[t.decision.outcome], t.decision.actor].filter(Boolean).map(escape).join(" · ") + '</p>' : "";
   return '<div class="row"><small>Tentativa ' + t.attempt + '</small>' + badge(t.status) + '</div><p class="dim">' +
     [t.type, t.queue, t.worker, date(t.startedAt || t.readyAt)].filter(Boolean).map(escape).join(" · ") + '</p>' +
-    decision + (t.approval ? '<h3>Votos pela extensão</h3>' + (Object.entries(t.approval.votes || {}).map(([id, vote]) =>
-      '<p>' + escape(id) + ' · ' + escape(decisionOutcome[vote]) + '</p>').join("") || '<p class="dim">Aguardando votos</p>') : "") + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
+    decision + approvalPanel(t, run) + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
     '<div><h3>Entrada</h3>' + pre(t.input) + '</div><div><h3>Saída</h3>' +
     (t.output == null ? '<p class="dim">' + (settled ? 'Sem saída registrada.' : 'Ainda sem saída.') + '</p>' : pre(t.output)) + '</div>' +
     (t.child ? '<a class="text-link" href="' + runLink(t.child) + '">Abrir subworkflow</a>' : "") +
