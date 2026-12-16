@@ -1,4 +1,5 @@
-ARG GO_IMAGE=docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+ARG REGISTRY=docker.io
+ARG GO_IMAGE=${REGISTRY}/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 WORKDIR /src/examples/slack
 COPY engine/go.mod engine/go.sum /src/engine/

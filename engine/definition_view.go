@@ -182,7 +182,7 @@ func (a *api) validateWorkflow(w http.ResponseWriter, r *http.Request) error {
 	var pinErr error
 	var exists bool
 	warnings := []string{}
-	_, err := a.store.read(func(s *State) any {
+	err := a.store.readValidation(r.Context(), func(s *State) {
 		pinErr = s.pinDefinition(&d)
 		_, exists = s.definition(d.Name, d.Version, true)
 		for _, step := range d.Steps {
@@ -192,7 +192,6 @@ func (a *api) validateWorkflow(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 		}
-		return nil
 	})
 	if err != nil {
 		return err

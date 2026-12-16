@@ -63,7 +63,7 @@ const aggregateState = `(
 const terminalSQL = `('COMPLETED','FAILED','CANCELED','TIMED_OUT','SKIPPED')`
 
 const aggregateActiveState = activePrefix + activeSuffix
-const aggregateExecutionState = activePrefix + " AND bucket <> 'workers'" + activeSuffix
+const aggregateExecutionState = activePrefix + " AND bucket NOT IN ('workers','scheduleExecutions')" + activeSuffix
 const activePrefix = `(
     WITH active AS (
         SELECT 'runs'::text AS bucket,record_key,payload FROM batuta_active_run
@@ -104,10 +104,10 @@ func activeState(state State) State {
 }
 
 type postgresStore struct {
-	db             *sql.DB
-	pollSlots      chan struct{}
-	revision       int64
-	withoutWorkers bool
+	db            *sql.DB
+	pollSlots     chan struct{}
+	revision      int64
+	executionOnly bool
 }
 
 func openPostgres(connection, importPath string) (*Store, error) {
@@ -198,7 +198,7 @@ func (s *Store) refreshPostgres() error {
 	var raw sql.NullString
 	query := `SELECT revision, CASE WHEN revision = $1 THEN NULL ELSE ` + aggregateActiveState + ` END FROM batuta_revision WHERE id=1`
 	cached := s.pg.revision
-	if s.pg.withoutWorkers {
+	if s.pg.executionOnly {
 		cached = -1
 	}
 	if err := s.pg.db.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
@@ -216,11 +216,11 @@ func (s *Store) refreshPostgres() error {
 		s.notifyWatchers()
 		s.notifyQueues(previous, state)
 	}
-	s.pg.revision, s.state, s.pg.withoutWorkers = revision, state, false
+	s.pg.revision, s.state, s.pg.executionOnly = revision, state, false
 	return nil
 }
 
-// Starts without idempotency keys and worker results never consult presence.
+// Starts and worker results need neither presence nor schedule history.
 // Keep credentials and every live run in scope. Reads and fallback polls
 // must reload the complete active snapshot even on a revision match.
 func (s *Store) updateExecution(fn func(*State) error) error {
@@ -265,8 +265,8 @@ func (s *Store) updatePostgresTransaction(timeout time.Duration, aggregate strin
 	previous, previousRevision := s.state, s.pg.revision
 	current := previous
 	activeOnly := aggregate != aggregateState
-	withoutWorkers := aggregate == aggregateExecutionState
-	if !activeOnly || revision != previousRevision || s.pg.withoutWorkers != withoutWorkers {
+	executionOnly := aggregate == aggregateExecutionState
+	if !activeOnly || revision != previousRevision || s.pg.executionOnly != executionOnly {
 		var raw sql.NullString
 		if err = tx.QueryRowContext(ctx, `SELECT `+aggregate).Scan(&raw); err != nil {
 			return err
@@ -307,7 +307,7 @@ func (s *Store) updatePostgresTransaction(timeout time.Duration, aggregate strin
 		s.notifyWatchers()
 		s.notifyQueues(previous, cached)
 	}
-	s.state, s.pg.revision, s.pg.withoutWorkers = cached, revision, withoutWorkers
+	s.state, s.pg.revision, s.pg.executionOnly = cached, revision, executionOnly
 	return nil
 }
 
