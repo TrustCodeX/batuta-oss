@@ -138,3 +138,86 @@ class Integration(unittest.TestCase):
             self.assertEqual(self.w.db.execute("SELECT COUNT(*) FROM pending").fetchone()[0], 0)
             if want == "COMPLETED":
                 self.assertEqual(result["output"]["actor"], "ework/org/user1")
+
+
+class WebAPI(unittest.TestCase):
+    def test_human_decision(self):
+        for state, answer, expected in [
+            ("completed", "yes", "approved"), ("completed", "no", "rejected"),
+            ("declined", None, "rejected"), ("completed", None, None),
+            ("completed", "unknown", None), ("accepted", None, None), ("canceled", None, None),
+        ]:
+            item = dict(direction="outgoing", executor="none", requires_human=True,
+                        status=state, answer=dict(kind="decision", given=answer))
+            self.assertEqual(worker.web_decision(item), expected)
+            for change in (dict(direction="incoming"), dict(executor="sender"), dict(requires_human=False)):
+                with self.assertRaises(ValueError):
+                    worker.web_decision(item | change)
+
+    def test_permissions_and_pending_scope(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        args = ("https://batuta.example", "token", "https://web.example", "key", "org", db)
+        with patch.object(worker, "request", return_value={"ework_address": "test@example.org",
+                                                         "api_key": {"permission": "send"}}):
+            with self.assertRaises(ValueError):
+                worker.Worker(*args, web=True)
+        worker.Worker(*args)
+        db.execute("INSERT INTO pending(task,expires) VALUES ('test',?)", (time.time() + 600,))
+        db.commit()
+        with patch.object(worker, "request", return_value={"ework_address": "test@example.org",
+                                                         "api_key": {"permission": "full"}}):
+            with self.assertRaises(ValueError):
+                worker.Worker(*args, web=True)
+
+
+class WebIntegration(Integration):
+    def connect(self):
+        db = sqlite3.connect(self.dir.name + "/pending.db")
+        self.addCleanup(db.close)
+        return worker.Worker(self.base, self.installation["token"], self.gateway, self.key, "org", db, web=True)
+
+    def setup_gateway(self):
+        self.gateway, self.key, self.to = "https://web.example", "web-key", "recipient@example.org"
+        self.offers, keys = {}, set()
+        real = worker.request
+
+        def fake(url, token, body=None, *, idempotency=None):
+            if not url.startswith(self.gateway + "/"):
+                return real(url, token, body)
+            self.assertEqual(token, self.key)
+            if url == self.gateway + "/v1/me":
+                return dict(ework_address="sender@example.org", api_key={"permission": "full"})
+            if body is None:
+                oid = url.rsplit("/", 1)[-1]
+                self.assertEqual(url, self.gateway + "/v1/tasks/" + oid)
+                return self.offers[oid]
+            self.assertEqual(url, self.gateway + "/v1/tasks")
+            self.assertEqual(body["to"], self.to)
+            self.assertTrue(idempotency)
+            self.assertNotIn(idempotency, keys)
+            keys.add(idempotency)
+            oid = "tsk_" + str(len(keys))
+            reply = dict(id=oid, direction="outgoing", to=self.to, status="sent")
+            if len(keys) % 2 == 0:
+                self.assertTrue(body["requires_human"])
+                self.assertEqual(body["executor"], "none")
+                self.assertEqual(body["answer"], "decision")
+                self.assertIn("/#/runs/", body["description"])
+                reply.update(executor="none", requires_human=True, answer=dict(kind="decision", given=None))
+            else:
+                self.assertNotIn("answer", body)
+            self.offers[oid] = reply
+            return reply
+
+        mock = patch.object(worker, "request", fake)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def respond(self, oid, action):
+        task = self.offers[oid]
+        if action == "start":
+            task["status"] = "accepted"
+        else:
+            task["status"] = "completed"
+            task["answer"]["given"] = "yes" if action == "complete" else "no"
