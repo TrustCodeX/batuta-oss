@@ -59,6 +59,16 @@ func (p *pendingDelivery) claim(s *State, now time.Time, out *rpc.ExtensionRespo
 		return err
 	}
 	out.Task = p.task.ID
+	out.Run = p.run.ID
+	out.Workflow = p.run.Definition.Name
+	out.Version = int32(p.run.Definition.Version)
+	out.Step = p.task.Ref
+	out.Attempt = int32(p.task.Attempt)
+	out.Policy = p.binding.Policy
+	out.Participants = int32(len(p.binding.Approvers))
+	if p.task.Deadline != nil {
+		out.Deadline = p.task.Deadline.UTC().Format(time.RFC3339)
+	}
 	out.Recipient = p.recipient
 	out.Workspace = p.binding.Workspace
 	out.Action = p.binding.Action

@@ -849,15 +849,24 @@ func (x *ExtensionRequest) GetReceipt() string {
 }
 
 type ExtensionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
-	Recipient     string                 `protobuf:"bytes,2,opt,name=recipient,proto3" json:"recipient,omitempty"`
-	Workspace     string                 `protobuf:"bytes,3,opt,name=workspace,proto3" json:"workspace,omitempty"`
-	Receipt       string                 `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
-	Action        string                 `protobuf:"bytes,5,opt,name=action,proto3" json:"action,omitempty"`
-	Input         *structpb.Struct       `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
-	Settings      *SettingsResponse      `protobuf:"bytes,7,opt,name=settings,proto3" json:"settings,omitempty"`
-	Outcome       string                 `protobuf:"bytes,8,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Task      string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	Recipient string                 `protobuf:"bytes,2,opt,name=recipient,proto3" json:"recipient,omitempty"`
+	Workspace string                 `protobuf:"bytes,3,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Receipt   string                 `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	Action    string                 `protobuf:"bytes,5,opt,name=action,proto3" json:"action,omitempty"`
+	Input     *structpb.Struct       `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	Settings  *SettingsResponse      `protobuf:"bytes,7,opt,name=settings,proto3" json:"settings,omitempty"`
+	Outcome   string                 `protobuf:"bytes,8,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// Set by the engine on an approval claim. Never derived from workflow input.
+	Run           string `protobuf:"bytes,9,opt,name=run,proto3" json:"run,omitempty"`
+	Workflow      string `protobuf:"bytes,10,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	Version       int32  `protobuf:"varint,11,opt,name=version,proto3" json:"version,omitempty"`
+	Step          string `protobuf:"bytes,12,opt,name=step,proto3" json:"step,omitempty"`
+	Attempt       int32  `protobuf:"varint,13,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Deadline      string `protobuf:"bytes,14,opt,name=deadline,proto3" json:"deadline,omitempty"` // RFC 3339
+	Policy        string `protobuf:"bytes,15,opt,name=policy,proto3" json:"policy,omitempty"`
+	Participants  int32  `protobuf:"varint,16,opt,name=participants,proto3" json:"participants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -948,6 +957,62 @@ func (x *ExtensionResponse) GetOutcome() string {
 	return ""
 }
 
+func (x *ExtensionResponse) GetRun() string {
+	if x != nil {
+		return x.Run
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *ExtensionResponse) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *ExtensionResponse) GetDeadline() string {
+	if x != nil {
+		return x.Deadline
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetPolicy() string {
+	if x != nil {
+		return x.Policy
+	}
+	return ""
+}
+
+func (x *ExtensionResponse) GetParticipants() int32 {
+	if x != nil {
+		return x.Participants
+	}
+	return 0
+}
+
 var File_rpc_batuta_proto protoreflect.FileDescriptor
 
 const file_rpc_batuta_proto_rawDesc = "" +
@@ -1023,7 +1088,7 @@ const file_rpc_batuta_proto_rawDesc = "" +
 	"\trecipient\x18\x04 \x01(\tR\trecipient\x12\x1c\n" +
 	"\tworkspace\x18\x05 \x01(\tR\tworkspace\x12\x1a\n" +
 	"\bdecision\x18\x06 \x01(\tR\bdecision\x12\x18\n" +
-	"\areceipt\x18\a \x01(\tR\areceipt\"\x97\x02\n" +
+	"\areceipt\x18\a \x01(\tR\areceipt\"\xe5\x03\n" +
 	"\x11ExtensionResponse\x12\x12\n" +
 	"\x04task\x18\x01 \x01(\tR\x04task\x12\x1c\n" +
 	"\trecipient\x18\x02 \x01(\tR\trecipient\x12\x1c\n" +
@@ -1032,7 +1097,16 @@ const file_rpc_batuta_proto_rawDesc = "" +
 	"\x06action\x18\x05 \x01(\tR\x06action\x12-\n" +
 	"\x05input\x18\x06 \x01(\v2\x17.google.protobuf.StructR\x05input\x127\n" +
 	"\bsettings\x18\a \x01(\v2\x1b.batuta.v1.SettingsResponseR\bsettings\x12\x18\n" +
-	"\aoutcome\x18\b \x01(\tR\aoutcome2\xc0\x03\n" +
+	"\aoutcome\x18\b \x01(\tR\aoutcome\x12\x10\n" +
+	"\x03run\x18\t \x01(\tR\x03run\x12\x1a\n" +
+	"\bworkflow\x18\n" +
+	" \x01(\tR\bworkflow\x12\x18\n" +
+	"\aversion\x18\v \x01(\x05R\aversion\x12\x12\n" +
+	"\x04step\x18\f \x01(\tR\x04step\x12\x18\n" +
+	"\aattempt\x18\r \x01(\x05R\aattempt\x12\x1a\n" +
+	"\bdeadline\x18\x0e \x01(\tR\bdeadline\x12\x16\n" +
+	"\x06policy\x18\x0f \x01(\tR\x06policy\x12\"\n" +
+	"\fparticipants\x18\x10 \x01(\x05R\fparticipants2\xc0\x03\n" +
 	"\aWorkers\x12F\n" +
 	"\tExtension\x12\x1b.batuta.v1.ExtensionRequest\x1a\x1c.batuta.v1.ExtensionResponse\x12J\n" +
 	"\x0fResolveSettings\x12\x1a.batuta.v1.SettingsRequest\x1a\x1b.batuta.v1.SettingsResponse\x127\n" +

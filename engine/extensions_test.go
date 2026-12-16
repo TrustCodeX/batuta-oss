@@ -101,6 +101,9 @@ func exerciseExtension(t *testing.T, open func() (*Store, error)) {
 		t.Fatal("foreign delivery")
 	}
 	one, two, three := claim(c.Token), claim(c.Token), claim(c.Token)
+	if one.Run != run.ID || one.Workflow != "approval" || one.Version != 1 || one.Step != "approval" || one.Attempt != 1 || one.Deadline == "" || one.Policy != "majority" || one.Participants != 3 {
+		t.Fatal("missing approval context")
+	}
 	if one.Recipient != "U1" || two.Recipient != "U2" || three.Recipient != "U3" || claim(c.Token).Task != "" {
 		t.Fatal("claim reservation")
 	}

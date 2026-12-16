@@ -99,3 +99,9 @@ BATUTA_TEST_ENGINE="$out/engine" go -C examples/slack test -count=1 -v ./...
 O teste sobe um motor local descartável e um servidor HTTP que simula o Slack. A extensão roda no processo de teste. Os dois transportes usam o mesmo workflow. Não é necessário configurar um bot.
 
 The test starts a disposable local engine and a mock HTTP Slack server. The extension runs in the test process. Both transports exercise the same workflow. No bot setup is needed.
+
+## Contexto da aprovação / Approval context
+
+A resposta de `claim` inclui `run`, `workflow`, `version`, `step`, `attempt`, `deadline` (UTC), `policy` e `participants` (quantidade). Essas informações vêm do motor. O texto continua sob controle do autor do workflow. Evite dados sensíveis na mensagem. O link abre a execução com as permissões de quem faz login. Para o Slack, defina `BATUTA_CONSOLE_URL=https://console.example.org` no worker quando usar gRPC ou quando a URL pública for diferente de `BATUTA_URL`.
+
+The claim response includes the run ID, workflow, version, step, attempt, deadline (UTC), voting policy and participant count. The engine supplies this context. Workflow authors control the message text and should avoid sensitive data. The link opens the run using the signed-in user's permissions. For Slack, set `BATUTA_CONSOLE_URL=https://console.example.org` on the worker when using gRPC or a different public console origin.

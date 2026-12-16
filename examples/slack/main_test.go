@@ -22,6 +22,7 @@ import (
 )
 
 func TestSlackWorkflow(t *testing.T) {
+	t.Setenv("BATUTA_CONSOLE_URL", "https://console.example.org")
 	exe := os.Getenv("BATUTA_TEST_ENGINE")
 	if exe == "" {
 		t.Skip("set BATUTA_TEST_ENGINE to a local engine binary")
@@ -160,7 +161,14 @@ func TestSlackWorkflow(t *testing.T) {
 				if message["channel"] != fmt.Sprintf("U%d", j+1) {
 					t.Error("unexpected DM recipient")
 				}
-				buttons := message["blocks"].([]any)[1].(map[string]any)["elements"].([]any)
+				blocks := message["blocks"].([]any)
+				details, _ := json.Marshal(blocks[1])
+				for _, expected := range []string{"https://console.example.org/#/runs/" + run["id"].(string), name + " v1", "approve", "tentativa 1", "Prazo", "unanimidade"} {
+					if !strings.Contains(string(details), expected) {
+						t.Errorf("missing %s", expected)
+					}
+				}
+				buttons := blocks[2].(map[string]any)["elements"].([]any)
 				button := buttons[0].(map[string]any)
 				payload := map[string]any{"type": "block_actions", "team": map[string]string{"id": "T1"}, "user": map[string]any{"id": message["channel"]}, "actions": []any{button}}
 				event := map[string]any{"envelope_id": "ev", "type": "interactive", "payload": payload}
