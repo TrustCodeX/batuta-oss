@@ -25,8 +25,8 @@ An extension runs in a separate process or container. Authors choose binary Prot
 5. Publish and start with `{"input":{"text":"Approve the test deployment?"}}` only for authorized recipients. Review votes in the task attempt and audit history. Retry the click on a transient write error. The engine accepts one vote per member per attempt.
 
 ```sh
-docker build -f examples/slack/Dockerfile -t batuta-slack:extensions .
-docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN batuta-slack:extensions
+docker pull docker.io/trustcodex/batuta-engine:slack-v0.31.0
+docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.31.0
 ```
 
 | Política / Policy | Critério / Rule |
