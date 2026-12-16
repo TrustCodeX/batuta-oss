@@ -6,20 +6,32 @@ import (
 	"encoding/json"
 )
 
-// Avoid expanding every task array on histories dominated by independent runs.
+// Split outbound primary-key lookups from inbound GIN probes. A single OR
+// across the two sides of a join can force a full scan of every task history.
 const postgresRemovalLinks = `
-  SELECT run.record_key AS source, ref.id AS target
-  FROM batuta_record AS run
-  CROSS JOIN LATERAL jsonb_array_elements_text(
-    jsonb_build_array(run.payload->>'parentId', run.payload->>'previousId') ||
-    jsonb_path_query_array(run.payload, '$.tasks.*[*].child') ||
-    jsonb_path_query_array(run.payload, '$.tasks.*[*].children[*]')
-  ) AS ref(id)
-  JOIN batuta_record AS destination ON destination.bucket='runs' AND destination.record_key=ref.id
-  WHERE run.bucket='runs' AND run.record_key<>ref.id
-    AND (run.payload ?| ARRAY['parentId','previousId']
-         OR run.payload @? '$.tasks.*[*] ? (exists (@.child) || exists (@.children))')
-`
+ SELECT src.record_key AS source,dst.record_key AS target FROM batuta_record src
+ CROSS JOIN LATERAL unnest(batuta_links_v1(src.payload)) ref(id)
+ JOIN batuta_record dst ON dst.bucket='runs' AND dst.record_key=ref.id
+ WHERE src.bucket='runs' AND src.record_key=ANY($1::text[]) AND src.record_key<>ref.id
+ UNION ALL
+ -- Parameterize one GIN probe per target. For a constant array of 100
+ -- IDs PostgreSQL can estimate 40% selectivity and scan the entire table.
+ SELECT src.record_key,ref.id FROM unnest($1::text[]) ref(id)
+ CROSS JOIN LATERAL (
+   SELECT record_key FROM batuta_record WHERE bucket='runs'
+   AND cardinality(batuta_links_v1(payload))>0 AND batuta_links_v1(payload) @> ARRAY[ref.id] AND record_key<>ref.id
+   OFFSET 0
+ ) src`
+
+func postgresLinkedIDs(ctx context.Context, tx *sql.Tx, ids []string, related map[string]bool) error {
+	rows, err := tx.QueryContext(ctx, `WITH links AS (`+postgresRemovalLinks+`)
+ SELECT source FROM links WHERE source=ANY($1::text[])
+ UNION SELECT target FROM links WHERE target=ANY($1::text[])`, ids)
+	if err != nil {
+		return err
+	}
+	return collectRunIDs(rows, related)
+}
 
 func populatePostgresDeletionStatus(ctx context.Context, tx *sql.Tx, items []summary) error {
 	terminal := []string{}
@@ -30,18 +42,10 @@ func populatePostgresDeletionStatus(ctx context.Context, tx *sql.Tx, items []sum
 	}
 	related, protected := map[string]bool{}, map[string]bool{}
 	if len(terminal) != 0 {
-		// Project only the same four kinds of link used by runRemovalIndex.
-		// Ignore missing targets, and consider both ends of every live relation.
-		rows, err := tx.QueryContext(ctx, `
-WITH links AS (
-`+postgresRemovalLinks+`    AND (run.record_key=ANY($1::text[]) OR ref.id=ANY($1::text[]))
-)
-SELECT DISTINCT selected.id FROM links
-JOIN unnest($1::text[]) AS selected(id) ON selected.id IN (links.source, links.target)`, terminal)
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, "SET LOCAL jit=off"); err != nil {
 			return err
 		}
-		if err := collectRunIDs(rows, related); err != nil {
+		if err := postgresLinkedIDs(ctx, tx, terminal, related); err != nil {
 			return err
 		}
 		if err := postgresScheduledDeletionProtection(ctx, tx, protected); err != nil {
