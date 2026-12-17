@@ -195,3 +195,51 @@ second. Retry counters in the result are grouped by phase, operation, engine
 (0 for A, 1 for B) and exception class or HTTP status. The retry policy is
 local to the benchmark. An interrupted run without the final database check
 is inconclusive even when every client reconnected.
+
+### Reproduce the original 1,000-client policy
+
+Run `P8_REPLAY=1 bash tests/transports/p8.sh "$out"` for three rounds of the
+original Python worker policy with error instrumentation. Each round uses
+1,000 independent clients, a common 400 ms broker retry, and six alternating
+HTTP attempts with linear 20 ms increments. Connection errors, response codes,
+and the phase are recorded even on failure. The six attempts allow only 300 ms
+of scheduled sleeps before the last request, excluding time in requests.
+A successful replay cannot establish what caused an earlier failure.
+Engine logs and a final database count are saved even on early termination.
+
+### Three-replica JetStream with the Go SDK
+
+Prepare the candidate and runner above. Run from the repository root with an
+absolute Docker-shared output path, a Python 3 host and ARM64 Docker.
+
+```bash
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C examples/jetstream build -o "$out/p9workers" ./p9workers
+bash tests/transports/p8.sh "$out" p9
+P9_BURST=1 bash tests/transports/p8.sh "$out" p9
+```
+
+The default experiment runs ten-second windows targeting 300, 500 and 1,000
+starts per second in sequence. It uses 1,024 producer connections. The separate
+burst uses a fresh database and 4,096 producer connections for four seconds
+at 1,000 starts per second. The Go binary runs 1,000 SDK workers with individual
+NATS connections and a shared HTTP pool in an external container. Only its
+queue-scoped credential is passed to the Go process.
+
+The host kills the current stream leader three seconds into each window
+(one second for the burst). It restarts the same container after observing a
+different stream leader and a live consumer leader, with at least five seconds
+offline. The consumer and stream both have three replicas. Their leaders may
+differ. The controller verifies that followers are current before proceeding.
+All broker processes run on one Docker host. This excludes host failure,
+quorum loss and loss of broker storage.
+
+- `scheduled_per_sec` counts client submissions. `wire_in_window` counts unique
+  start requests at the HTTP header-send hook, and `accepted_in_window` counts
+  successful responses within the window. Neither measures completions.
+- `election_ms` includes Docker command time, polling and consumer availability.
+  `sync_ms` runs from Docker start returning until both replica groups are current.
+- `p95_ms` is PostgreSQL run creation to final update, excluding producer wait.
+  `elapsed_s` includes the failure, client retries, drain and reconciliation.
+- The run fails on missing or unexpected IDs, duplicate handler calls, pending
+  work, or disconnected clients failing to rejoin. Starts reuse their idempotency
+  keys. The synthetic handler sleeps for 5 ms without external effects.

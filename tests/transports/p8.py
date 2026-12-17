@@ -34,6 +34,7 @@ phase = {}
 stage = "setup"
 errors = collections.Counter()
 jitter = random.Random(36)
+replay = os.getenv("P8_REPLAY") == "1"
 
 
 def log(**kw):
@@ -53,7 +54,8 @@ async def post(i, path, data, token, key=None):
         headers["Idempotency-Key"] = key
     # Back off on sustained transport failures, keeping the same body and
     # idempotency key. Record retries even if a later attempt succeeds.
-    for k in range(9):
+    attempts = 6 if replay else 9
+    for k in range(attempts):
         target = (i + k) % 2
         op = path.split("/")[-1]
         try:
@@ -74,8 +76,13 @@ async def post(i, path, data, token, key=None):
         errors[f"{stage}/{op}/{target}/{reason}"] += 1
         if k in (5, 8):
             log(stage=stage, operation=op, engine=target, attempt=k + 1, reason=reason)
-        if k < 8:
-            await asyncio.sleep(jitter.uniform(0.5, 1) * min(1.0, 0.025 * 2**k))
+        if k + 1 < attempts:
+            delay = (
+                0.02 * (k + 1)
+                if replay
+                else jitter.uniform(0.5, 1) * min(1.0, 0.025 * 2**k)
+            )
+            await asyncio.sleep(delay)
     raise RuntimeError((stage, path, reason))
 
 
@@ -96,7 +103,7 @@ async def worker(i):
             "nats://broker:4222",
             name=f"p8-{i}",
             max_reconnect_attempts=-1,
-            reconnect_time_wait=0.4 + (i % 17) * 0.025,
+            reconnect_time_wait=0.4 if replay else 0.4 + (i % 17) * 0.025,
             disconnected_cb=lost,
             reconnected_cb=back,
             error_cb=err,

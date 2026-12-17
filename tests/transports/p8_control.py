@@ -6,7 +6,12 @@ import subprocess as sp
 import sys
 
 net = sys.argv[2]
-if not net.startswith("batuta-p8-") or not net[10:].isdigit() or not __debug__:
+cluster = len(sys.argv) == 4
+if (
+    not net.startswith("batuta-p9-" if cluster else "batuta-p8-")
+    or not net[10:].isdigit()
+    or not __debug__
+):
     raise ValueError("expected p8.sh network and Python assertions enabled")
 assert (
     sp.check_output(
@@ -15,7 +20,12 @@ assert (
     == b"true"
 )
 ids = {}
-for key, suffix in [("a", "engine-a"), ("js", "js")]:
+targets = (
+    [("js" + str(i), "js" + str(i)) for i in range(1, 4)]
+    if cluster
+    else [("a", "engine-a"), ("js", "js")]
+)
+for key, suffix in targets:
     cid = pathlib.Path(("broker" if key == "js" else key) + ".id").read_text().strip()
     d = json.loads(sp.check_output(["docker", "inspect", cid]))[0]
     assert (
@@ -45,12 +55,17 @@ p = sp.Popen(
         "nofile=8192:8192",
         "--env-file",
         "engine.env",
+        "-e",
+        "P8_REPLAY",
+        "-e",
+        "P9_BURST",
         "-v",
         str(pathlib.Path(__file__).resolve().parent) + ":/bench:ro",
+        *(["-v", sys.argv[3] + ":/p9workers:ro"] if cluster else []),
         "batuta-17-runner",
         "python",
         "-u",
-        "p8.py",
+        "p9.py" if cluster else "p8.py",
         sys.argv[1],
     ],
     text=True,

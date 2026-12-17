@@ -5,14 +5,24 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:?absolute directory containing the ARM64 candidate}
 test -x "$out/candidate"
-work=$(mktemp -d "$out/p8.XXXXXXXX")
+mode=${2:-p8}
+case "$mode" in
+  p8) ;;
+  p9) test -x "$out/p9workers" ;;
+  *) exit 2 ;;
+esac
+work=$(mktemp -d "$out/$mode.XXXXXXXX")
 echo "Measurements: $work"
 cd "$work"
-net="batuta-p8-$$"
+net="batuta-$mode-$$"
 export DOCKER_DEFAULT_PLATFORM=linux/arm64
 docker network create --internal "$net" >/dev/null
 owned=()
 cleanup() {
+  for i in a b; do
+    docker logs "$net-engine-$i" >"$i.log" 2>&1 || true
+  done
+  docker exec "$net-pg" psql -U postgres -Atc "select payload->>'status',count(*),count(distinct payload#>>'{input,id}') from batuta_record where bucket='runs' and run_created_at>now()-interval '1 day' group by 1" >final.txt || true
   for id in ${owned[@]+"${owned[@]}"}; do docker rm -fv "$id" >/dev/null; done
   docker network rm "$net" >/dev/null
   rm -f engine.env pg.env
@@ -34,7 +44,17 @@ GOMEMLIMIT=340MiB
 BATUTA_ADDR=:8080
 VARS
 start pg pg -m 4g --env-file pg.env postgres:17-alpine
-start js broker -m 512m nats:2.11-alpine -js -sd /data
+if [[ "$mode" == p9 ]]; then
+  servers=nats://js1:4222,nats://js2:4222,nats://js3:4222
+  for i in js1 js2 js3; do
+    start "$i" "$i" -m 512m nats:2.11-alpine -js -sd /data -n "$i" \
+      --cluster_name lab --cluster nats://0.0.0.0:6222 --cluster_advertise "$i:6222" \
+      --client_advertise "$i:4222" --routes nats://js1:6222,nats://js2:6222,nats://js3:6222
+  done
+else
+  servers=nats://broker:4222
+  start js broker -m 512m nats:2.11-alpine -js -sd /data
+fi
 for _ in {1..40}; do
   if docker exec "$net-pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
   sleep 1
@@ -42,7 +62,7 @@ done
 for i in a b; do
   start "engine-$i" "$i" --env-file engine.env --cpus 1 -m 768m --memory-swap 768m \
     -e BATUTA_WORKER_NATS_QUEUES=bench -e BATUTA_WORKER_NATS_STREAM=WORK \
-    -e BATUTA_WORKER_NATS_URL=nats://broker:4222 -v "$out/candidate:/engine:ro" \
+    -e BATUTA_WORKER_NATS_URL="$servers" -v "$out/candidate:/engine:ro" \
     --entrypoint /engine batuta-17-runner
   for _ in {1..40}; do
     if docker exec "$net-engine-$i" python -c 'import urllib.request; urllib.request.urlopen("http://localhost:8080/readyz",timeout=2)' 2>/dev/null; then break; fi
@@ -50,6 +70,17 @@ for i in a b; do
   done
 done
 docker exec -i "$net-pg" psql -U postgres -v ON_ERROR_STOP=1 <"$here/p8.sql"
+if [[ "$mode" == p9 ]]; then
+  python3 "$here/p8_control.py" 1000 "$net" "$out/p9workers" | tee p9.log
+  exit 0
+fi
+if [[ "${P8_REPLAY:-}" == 1 ]]; then
+  for round in 1 2 3; do
+    python3 "$here/p8_control.py" 1000 "$net" | tee "replay-$round.log"
+    sleep 6
+  done
+  exit 0
+fi
 for slots in 500 1000; do
   python3 "$here/p8_control.py" "$slots" "$net" | tee "$slots.log"
   sleep 6
