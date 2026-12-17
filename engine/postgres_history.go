@@ -12,11 +12,17 @@ import (
 	"time"
 )
 
+const selectRunByID = "SELECT payload FROM batuta_record WHERE bucket='runs' AND record_key=$1"
+
 func (s *Store) postgresRun(ctx context.Context, id string) (*Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, storageTimeout)
 	defer cancel()
+	return scanPostgresRun(s.pg.db.QueryRowContext(ctx, selectRunByID, id))
+}
+
+func scanPostgresRun(row *sql.Row) (*Run, error) {
 	var data []byte
-	err := s.pg.db.QueryRowContext(ctx, "SELECT payload FROM batuta_record WHERE bucket='runs' AND record_key=$1", id).Scan(&data)
+	err := row.Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
