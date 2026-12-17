@@ -196,7 +196,13 @@ func (a *api) extension(ctx context.Context, req *rpc.ExtensionRequest) (*rpc.Ex
 			return result, nil
 		}
 	}
-	err := a.store.updateActive(func(s *State) error {
+	// Keep operation labels bounded even for unknown client input.
+	operation := "extension_unknown"
+	switch req.Op {
+	case "register", "claim", "delivered", "vote":
+		operation = "extension_" + req.Op
+	}
+	err := a.store.updateState(operation, func(s *State) error {
 		now := time.Now().UTC()
 		if !isWorkerCredentialActive(s.WorkerCredentials[caller.ID], caller.Digest, now) {
 			return problem(403, "credencial inativa")
@@ -242,7 +248,7 @@ func (a *api) extension(ctx context.Context, req *rpc.ExtensionRequest) (*rpc.Ex
 		default:
 			return problem(400, "operação desconhecida")
 		}
-	})
+	}, true)
 	if err != nil {
 		return nil, err
 	}

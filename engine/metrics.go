@@ -285,6 +285,10 @@ func newRequestMetrics(store *Store) requestMetrics {
 		active: prometheus.NewGauge(prometheus.GaugeOpts{Name: "batuta_http_in_flight", Help: "HTTP requests being handled."}),
 	}
 	registry := prometheus.NewRegistry()
+	if store.pg != nil {
+		m := store.pg.revisionMetrics
+		registry.MustRegister(m.seconds, m.transactions, m.reloads)
+	}
 	registry.MustRegister(engineCollector{store}, m.requests, m.latency, m.active,
 		prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	m.scrape = promhttp.HandlerFor(registry, promhttp.HandlerOpts{

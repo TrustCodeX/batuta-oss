@@ -69,7 +69,12 @@ func (s *Store) removePostgresRuns(ctx context.Context, ids []string, cutoff *ti
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback()
+	op := "run_removal"
+	if cutoff != nil {
+		op = "retention"
+	}
+	trace := s.pg.revisionMetrics.trace(tx, op, "retention")
+	defer trace.finish()
 	// The planner costs inbound probes as thousands of rows per ID even
 	// when no links exist. Avoid compiling a new JIT program for each batch.
 	if _, err = tx.ExecContext(ctx, "SET LOCAL jit=off"); err != nil {
@@ -139,10 +144,10 @@ func (s *Store) removePostgresRuns(ctx context.Context, ids []string, cutoff *ti
 			os.Remove(filepath.Join(s.retentionDir, result.Archive))
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, "SELECT revision FROM batuta_revision WHERE id=1 FOR UPDATE"); err != nil {
+	if _, err = trace.lock(ctx, false); err != nil {
 		return result, err
 	}
-	locked := time.Now()
+	locked := trace.acquired
 	if err = validateRemoval(ctx, tx, result.IDs, versions); err != nil {
 		return result, err
 	}
@@ -167,11 +172,12 @@ func (s *Store) removePostgresRuns(ctx context.Context, ids []string, cutoff *ti
 	if err = writeRecords(ctx, tx, []byte("{}"), after); err != nil {
 		return result, err
 	}
+	trace.publishing()
 	if _, err = tx.ExecContext(ctx, "UPDATE batuta_revision SET revision=revision+1 WHERE id=1"); err != nil {
 		return result, err
 	}
 	keepArchive = true
-	if err = tx.Commit(); err != nil {
+	if err = trace.commit(); err != nil {
 		return result, err
 	}
 	result.WriteTime = time.Since(locked)

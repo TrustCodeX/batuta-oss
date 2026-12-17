@@ -108,18 +108,21 @@ func openStore(path string) (*Store, error) {
 }
 
 func (s *Store) update(fn func(*State) error) error {
-	return s.updateState(fn, false)
+	return s.updateState("", fn, false)
 }
 
 func (s *Store) updateActive(fn func(*State) error) error {
-	return s.updateState(fn, true)
+	return s.updateState("", fn, true)
 }
 
-func (s *Store) updateState(fn func(*State) error, activeOnly bool) error {
+func (s *Store) updateState(operation string, fn func(*State) error, activeOnly bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pg != nil {
-		return s.updatePostgres(fn, activeOnly)
+		if operation == "" {
+			operation = revisionCaller(fn)
+		}
+		return s.updatePostgres(operation, fn, activeOnly)
 	}
 	before, after, next, err := stateChange(s.state, fn)
 	if err != nil {

@@ -85,7 +85,7 @@ func independent(d Definition) bool {
 // KEY SHARE excludes full-state writers but permits concurrent independent
 // runs and claims. Always lock the canonical run before changing a lease.
 // Publish via revision increment, never install a partial state in the cache.
-func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (bool, error), fn func(*State) error) (bool, error) {
+func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.Tx, *State) (bool, error), fn func(*State) error) (bool, error) {
 	if s.pg == nil {
 		return false, nil
 	}
@@ -103,8 +103,9 @@ func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (b
 	if err != nil {
 		return true, err
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT revision FROM batuta_revision WHERE id=1 FOR KEY SHARE"); err != nil {
+	trace := s.pg.revisionMetrics.trace(tx, revisionCaller(fn), scope)
+	defer trace.finish()
+	if _, err = trace.lock(ctx, true); err != nil {
 		return true, err
 	}
 	current := emptyState()
@@ -133,6 +134,7 @@ func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (b
 	} else if len(audit) == 0 {
 		return true, nil
 	}
+	trace.publishing()
 	if len(audit) > 0 {
 		data, err := json.Marshal(audit)
 		if err != nil {
@@ -144,7 +146,7 @@ func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (b
 	} else if _, err = tx.ExecContext(ctx, "UPDATE batuta_revision SET revision=revision+1 WHERE id=1"); err != nil {
 		return true, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = trace.commit(); err != nil {
 		return true, err
 	}
 	s.notifyWatchers()
@@ -153,7 +155,7 @@ func (s *Store) independentUpdate(load func(context.Context, *sql.Tx, *State) (b
 }
 
 func (s *Store) startIndependent(name string, version int, key string, fn func(*State) error) (bool, error) {
-	return s.independentUpdate(func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
+	return s.independentUpdate("start", func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
 		if key != "" {
 			if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 911))", key); err != nil {
 				return true, err
@@ -198,7 +200,7 @@ func (s *Store) startIndependent(name string, version int, key string, fn func(*
 }
 
 func (s *Store) settleIndependent(id string, caller workerAuthorization, fn func(*State) error) (bool, error) {
-	return s.independentUpdate(func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
+	return s.independentUpdate("settle", func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
 		var raw, cred []byte
 		err := tx.QueryRowContext(ctx, `SELECT r.payload,(SELECT payload FROM batuta_record WHERE bucket='workerCredentials' AND record_key=$2)
    FROM batuta_active_run a JOIN batuta_record r ON r.bucket='runs' AND r.record_key=a.record_key

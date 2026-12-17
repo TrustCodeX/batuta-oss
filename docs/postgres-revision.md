@@ -1,0 +1,83 @@
+# PostgreSQL revision locks · Travas da revisão
+
+## English
+
+The engine exposes revision timing through its existing Prometheus endpoint.
+Each engine reports its own observations. The labels identify a code operation,
+a data scope and the requested row lock. Handler names may change across releases.
+A shared claim can delay an exclusive writer. A shared transaction can also wait
+to publish its revision while another publisher commits.
+
+- `batuta_revision_transactions_total` counts attempts by outcome. Rollbacks
+  include intentional fallbacks and no-op replays. A failed commit can have an
+  unknown outcome. An already closed transaction may have timed out.
+- `batuta_revision_reloads_total` counts reloads after a competing revision change.
+- `batuta_revision_phase_seconds` measures the phases below. Transactions which
+  never request the lock, such as empty retention sweeps, are excluded.
+
+The engine logs the operation, scope, mode, PostgreSQL backend PID, outcome and
+phase durations after finalization when preparation, wait or hold individually
+reaches 100 ms. Correlate the PID and timestamp with a live database sample.
+The PID can be reused and is zero when the lock query fails before returning it.
+Logs omit payloads, credentials and resource identifiers.
+
+## Português
+
+Cada motor expõe as medições no endpoint Prometheus existente. Os rótulos
+identificam a operação no código, o conjunto de dados e a trava solicitada.
+Nomes de funções podem mudar entre versões. Uma transação compartilhada pode
+atrasar uma escrita exclusiva ou aguardar outra publicação da revisão.
+
+- `batuta_revision_transactions_total` conta tentativas por resultado. Rollbacks
+  incluem caminhos alternativos e repetições sem alterações. Uma falha no commit
+  pode ter resultado desconhecido. O encerramento antecipado pode indicar timeout.
+- `batuta_revision_reloads_total` conta releituras após alteração concorrente da revisão.
+- `batuta_revision_phase_seconds` mede as fases abaixo. Transações que não chegam
+  a pedir a trava, como uma retenção sem candidatos, ficam fora da contagem.
+
+Quando a preparação, a espera ou a posse da trava atinge 100 ms individualmente,
+o log após a finalização inclui operação, escopo, modo, PID do PostgreSQL,
+resultado e durações. Cruze horário e PID com uma amostra do banco. O PID pode
+ser reutilizado e vale zero se a consulta de aquisição falhar antes de retorná-lo.
+Os logs omitem dados da requisição, credenciais e identificadores de recursos.
+
+## Phases · Fases
+
+| Phase | English | Português |
+| --- | --- | --- |
+| prepare | After BEGIN until the lock request | Após BEGIN até solicitar a trava |
+| wait | Lock query including the round trip, even on failure | Consulta de aquisição com ida e volta, inclusive em falhas |
+| hold | Successful lock response through finalization | Da resposta de aquisição até o fim da transação |
+| reload | Rebuild a stale snapshot under lock | Releitura sob trava após conflito |
+| work | Mutation and storage work | Mutação e persistência |
+| callback | Snapshot mutation within work | Mutação do estado dentro de work |
+| persist | Remaining snapshot work including encoding and diff | Restante de work, incluindo serialização e comparação |
+| publish | Revision update, including audit for independent writes | Atualização da revisão, incluindo auditoria nas escritas independentes |
+| finalize | Commit or rollback call | Chamada de commit ou rollback |
+
+Client timings approximate database lock duration. For successful acquisition,
+hold includes reload, work, publish and finalize. Callback and persist subdivide
+work only on snapshot mutations. Pool and local mutex waits precede prepare.
+
+Os tempos no cliente aproximam a duração da trava no banco. Após a aquisição,
+hold inclui reload, work, publish e finalize. Callback e persist subdividem
+work apenas nas mutações por snapshot. A espera pelo pool e pelo mutex local
+antecede prepare.
+
+## PromQL
+
+Exclusive hold seconds per second by operation · Segundos sob trava exclusiva por segundo e operação
+
+```promql
+topk(10, sum by (operation, scope) (
+  rate(batuta_revision_phase_seconds_sum{phase="hold",mode="update"}[5m])
+))
+```
+
+P95 acquisition latency in seconds · P95 da aquisição em segundos
+
+```promql
+histogram_quantile(0.95, sum by (le, operation, mode) (
+  rate(batuta_revision_phase_seconds_bucket{phase="wait"}[5m])
+))
+```

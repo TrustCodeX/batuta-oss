@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,6 +59,10 @@ func TestPostgresRevisionChangeDuringPreparation(t *testing.T) {
 	}
 	if err = <-result; err != nil {
 		t.Fatal(err)
+	}
+	metrics := revisionScrape(t, s)
+	if !strings.Contains(metrics, `batuta_revision_reloads_total{mode="update",operation="TestPostgresRevisionChangeDuringPreparation",scope="active"} 1`) || !strings.Contains(metrics, `phase="reload"`) {
+		t.Fatal("missing revision reload")
 	}
 	if calls != 1 || len(s.state.Workers) != 2 {
 		t.Fatalf("calls=%d workers=%d", calls, len(s.state.Workers))
