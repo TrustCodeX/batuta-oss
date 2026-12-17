@@ -160,3 +160,38 @@ Both runs accepted the offered load and cleared the backlog after the broker ret
 With 8 outstanding workflows, the producer kept more work locally during the outage. Even including that wait, p95 was lower in this pair of samples. Early reminders can produce redundant polls, especially with 64 outstanding workflows. Compare empty claims as well as latency before tuning. One sample per limit and simulated effects cannot establish exactly-once delivery in external systems.
 
 The [64-slot query plan](sustained-100k/64/plans.txt) scanned four rows in the active projection and took 1.701 ms overall. This is one diagnostic snapshot. Monitor dead tuples and vacuum behavior on longer runs.
+
+### JetStream recovery with 500 and 1,000 workers
+
+Prepare the ARM64 candidate and runner as above, then run `bash tests/transports/p8.sh "$out"`
+from the repository root with Docker, Python 3, OpenSSL and several GiB of free space.
+The script seeds one million synthetic completed runs on PostgreSQL 17, keeps
+history across sizes and removes its isolated containers on exit. Logs stay under
+the output directory.
+
+Each worker uses its own NATS connection and pull subscription. They share an
+event loop and HTTP pool in one external container. The test verifies that all
+pulls are waiting on one durable consumer (limit 2,048) before starting work.
+It measures recovery at a target of 150 starts/s, not saturation or 1,000 processes.
+
+1. Submit 1,200 tasks and drain the queue.
+2. Kill the standalone broker, accept 300 starts and wait three seconds after
+   submission. Restart the broker with storage intact. Measure the last reconnect,
+   first completion and last completion from the restart request.
+3. Run 300 more tasks. Kill engine A while one additional lease is held, then
+   complete that task via B and run 300 tasks with only B available.
+4. Restart A, check both readiness endpoints and run 1,200 more tasks.
+5. Check all 3,301 inputs and returned IDs against completed PostgreSQL rows,
+   reject duplicate claims and verify an empty task queue.
+
+Starts use idempotency keys. The HTTP client alternates endpoints on transient
+failures. This exercises client failover, not a load balancer, database failover,
+loss of JetStream storage or exactly-once external effects. Latency includes
+the time from the initial start request through the completion response.
+
+The runner staggers NATS reconnect intervals from 400 to 800 ms. For HTTP it
+makes up to nine attempts with randomized exponential delays capped at one
+second. Retry counters in the result are grouped by phase, operation, engine
+(0 for A, 1 for B) and exception class or HTTP status. The retry policy is
+local to the benchmark. An interrupted run without the final database check
+is inconclusive even when every client reconnected.
