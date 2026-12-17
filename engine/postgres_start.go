@@ -23,7 +23,7 @@ func (s *Store) updateStart(apply func(*State, startLookup) error) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.updatePostgresTransaction(storageTimeout, aggregateExecutionState, func(ctx context.Context, tx *sql.Tx, state *State) error {
+	return s.updatePostgresTransaction(revisionCaller(apply), storageTimeout, aggregateExecutionState, func(ctx context.Context, tx *sql.Tx, state *State) error {
 		return apply(state, func(key string) (*Run, bool, error) {
 			var raw []byte
 			err := tx.QueryRowContext(ctx, `SELECT r.payload FROM batuta_record i

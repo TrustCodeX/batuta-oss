@@ -167,7 +167,7 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 		}
 		defer s.releaseQueueClaim(watch)
 	}
-	claims, fallback, err := p.claim(ctx, s.pg.db)
+	claims, fallback, err := p.claim(ctx, s.pg)
 	if err == nil && len(claims) > 0 {
 		s.notifyWatchers()
 	}
@@ -178,13 +178,14 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 // their snapshot. KEY SHARE is compatible across dispatchers but excludes
 // those mutations until the lease and run are committed. The last revision
 // UPDATE publishes the change to both new and old replicas' caches.
-func (p queuePollRequest) claim(ctx context.Context, db *sql.DB) ([]*Claim, bool, error) {
-	tx, err := db.BeginTx(ctx, nil)
+func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Claim, bool, error) {
+	tx, err := pg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT revision FROM batuta_revision WHERE id=1 FOR KEY SHARE`); err != nil {
+	trace := pg.revisionMetrics.trace(tx, "queue_poll", "queue")
+	defer trace.finish()
+	if _, err := trace.lock(ctx, true); err != nil {
 		return nil, false, err
 	}
 
@@ -223,12 +224,18 @@ WHERE (batuta_record.payload->>'seenAt')::timestamptz <= $3`, key, worker, now.A
 			return nil, false, err
 		}
 	}
+	if len(claims) > 0 {
+		trace.caller = "queue_claim"
+	} else if renewed != 0 {
+		trace.caller = "worker_renew"
+	}
 	if len(claims) > 0 || renewed != 0 {
+		trace.publishing()
 		if _, err := tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`); err != nil {
 			return nil, false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := trace.commit(); err != nil {
 		return nil, false, err
 	}
 	return claims, false, nil

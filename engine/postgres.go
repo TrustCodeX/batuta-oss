@@ -104,6 +104,7 @@ func activeState(state State) State {
 }
 
 type postgresStore struct {
+	revisionMetrics  *revisionMetrics
 	db               *sql.DB
 	pollSlots        chan struct{}
 	independentSlots chan struct{}
@@ -120,7 +121,8 @@ func openPostgres(connection, importPath string) (*Store, error) {
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	pg := &postgresStore{
-		db: db, revision: -1,
+		revisionMetrics: newRevisionMetrics(),
+		db:              db, revision: -1,
 		pollSlots:        make(chan struct{}, postgresPoolSize/2),
 		independentSlots: make(chan struct{}, postgresPoolSize/4),
 	}
@@ -168,7 +170,7 @@ func (s *Store) initializePostgres(importPath string) error {
 	if err != nil {
 		return err
 	}
-	return s.updatePostgresTransaction(30*time.Second, aggregateState, func(ctx context.Context, tx *sql.Tx, current *State) error {
+	return s.updatePostgresTransaction("snapshot_import", 30*time.Second, aggregateState, func(ctx context.Context, tx *sql.Tx, current *State) error {
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT revision FROM batuta_revision WHERE id=1`).Scan(&revision); err != nil {
 			return err
@@ -248,15 +250,15 @@ func (s *Store) updateExecution(fn func(*State) error) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.updatePostgresTransaction(storageTimeout, aggregateExecutionState, func(_ context.Context, _ *sql.Tx, state *State) error { return fn(state) })
+	return s.updatePostgresTransaction(revisionCaller(fn), storageTimeout, aggregateExecutionState, func(_ context.Context, _ *sql.Tx, state *State) error { return fn(state) })
 }
 
-func (s *Store) updatePostgres(fn func(*State) error, activeOnly bool) error {
+func (s *Store) updatePostgres(operation string, fn func(*State) error, activeOnly bool) error {
 	aggregate := aggregateState
 	if activeOnly {
 		aggregate = aggregateActiveState
 	}
-	return s.updatePostgresTransaction(storageTimeout, aggregate, func(_ context.Context, _ *sql.Tx, state *State) error { return fn(state) })
+	return s.updatePostgresTransaction(operation, storageTimeout, aggregate, func(_ context.Context, _ *sql.Tx, state *State) error { return fn(state) })
 }
 
 func (s *Store) postgresSnapshot() (State, error) {
@@ -295,14 +297,21 @@ func (s *Store) preparePostgresChange(ctx context.Context, tx *sql.Tx, aggregate
 	return revision, before, next, err
 }
 
-func (s *Store) updatePostgresTransaction(timeout time.Duration, aggregate string, fn func(context.Context, *sql.Tx, *State) error) error {
+func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, aggregate string, fn func(context.Context, *sql.Tx, *State) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	tx, err := s.pg.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	scope := "full"
+	if aggregate == aggregateActiveState {
+		scope = "active"
+	} else if aggregate == aggregateExecutionState {
+		scope = "execution"
+	}
+	trace := s.pg.revisionMetrics.trace(tx, caller, scope)
+	defer trace.finish()
 	previous, previousRevision := s.state, s.pg.revision
 	activeOnly := aggregate != aggregateState
 	executionOnly := aggregate == aggregateExecutionState
@@ -314,19 +323,24 @@ func (s *Store) updatePostgresTransaction(timeout time.Duration, aggregate strin
 	if err != nil {
 		return err
 	}
-	var revision int64
-	if err = tx.QueryRowContext(ctx, "SELECT revision FROM batuta_revision WHERE id=1 FOR UPDATE").Scan(&revision); err != nil {
+	revision, err := trace.lock(ctx, false)
+	if err != nil {
 		return err
 	}
 	if observed != revision {
 		// A peer committed during preparation. Reload under the fence once to
 		// guarantee progress even if the revision is changing continuously.
+		reload := time.Now()
 		_, before, next, err = s.preparePostgresChange(ctx, tx, aggregate, -1)
+		trace.reload = time.Since(reload)
 		if err != nil {
 			return err
 		}
 	}
-	if err = fn(ctx, tx, &next); err != nil {
+	apply := time.Now()
+	err = fn(ctx, tx, &next)
+	trace.apply = time.Since(apply)
+	if err != nil {
 		return err
 	}
 	after, err := json.Marshal(next)
@@ -345,12 +359,13 @@ func (s *Store) updatePostgresTransaction(timeout time.Duration, aggregate strin
 		if err = writeRecords(ctx, tx, before, after); err != nil {
 			return err
 		}
+		trace.publishing()
 		revision++
 		if _, err = tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=$1 WHERE id=1`, revision); err != nil {
 			return err
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = trace.commit(); err != nil {
 		// A connection failure during commit can leave the outcome unknown.
 		s.pg.revision = -1
 		return err
