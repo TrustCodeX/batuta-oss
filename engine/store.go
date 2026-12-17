@@ -201,19 +201,27 @@ func (s *Store) read(fn func(*State) any) (json.RawMessage, error) {
 	return json.Marshal(fn(&current))
 }
 
+type projectionKind uint8
+
+const (
+	activeProjection projectionKind = iota
+	executionProjection
+	presenceProjection
+)
+
 func (s *Store) readActive(fn func(*State) any) (json.RawMessage, error) {
-	return s.readProjection(false, fn)
+	return s.readProjection(activeProjection, fn)
 }
 
 func (s *Store) readExecution(fn func(*State) any) (json.RawMessage, error) {
-	return s.readProjection(true, fn)
+	return s.readProjection(executionProjection, fn)
 }
 
-func (s *Store) readProjection(executionOnly bool, fn func(*State) any) (json.RawMessage, error) {
+func (s *Store) readProjection(kind projectionKind, fn func(*State) any) (json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pg != nil {
-		if err := s.refreshProjection(executionOnly); err != nil {
+		if err := s.refreshProjection(kind); err != nil {
 			return nil, err
 		}
 	}

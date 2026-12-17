@@ -154,7 +154,7 @@ func (a *api) conductorLogs(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) conductorQueueSizes(w http.ResponseWriter, r *http.Request) error {
-	return a.show(w, func(s *State) any {
+	return a.showPresence(w, func(s *State) any {
 		output := map[string]int{}
 		for key, values := range queueDetails(s) {
 			output[key] = values["queued"]
@@ -171,7 +171,7 @@ func (a *api) conductorQueueSizes(w http.ResponseWriter, r *http.Request) error 
 }
 
 func (a *api) conductorPollData(w http.ResponseWriter, r *http.Request) error {
-	return a.show(w, func(s *State) any {
+	return a.showPresence(w, func(s *State) any {
 		items := []Object{}
 		queue := r.URL.Query().Get("taskType")
 		ordered := []Worker{}

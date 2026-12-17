@@ -31,15 +31,25 @@ type candidate struct {
 }
 
 func (s *State) pollBatch(queue, domain, worker string, count int, legacy, allowAgent bool, now time.Time) ([]*Claim, time.Time) {
+	s.recordPresence(queue, domain, worker, now)
 	return s.pollFor(queue, domain, worker, count, legacy, allowAgent, now, "")
 }
+
+func (s *State) presenceDue(key string, now time.Time) bool {
+	seen, ok := s.Workers[key]
+	return !ok || now.Sub(seen.Seen) >= 10*time.Second
+}
+
+func (s *State) recordPresence(queue, domain, worker string, now time.Time) {
+	workerKey := queueKey(queue, domain) + "/" + worker
+	if s.presenceDue(workerKey, now) {
+		s.Workers[workerKey] = Worker{ID: worker, Queue: queue, Domain: domain, Seen: now}
+	}
+}
+
 func (s *State) pollFor(queue, domain, worker string, count int, legacy, allowAgent bool, now time.Time, credential string) ([]*Claim, time.Time) {
 	s.tick(now)
 	key := queueKey(queue, domain)
-	workerKey := key + "/" + worker
-	if seen, ok := s.Workers[workerKey]; !ok || now.Sub(seen.Seen) >= 10*time.Second {
-		s.Workers[workerKey] = Worker{ID: worker, Queue: queue, Domain: domain, Seen: now}
-	}
 	if _, paused := s.PausedQueues[key]; paused {
 		return []*Claim{}, time.Time{}
 	}
@@ -127,10 +137,9 @@ func claimWorkerTask(next candidate, worker string, legacy bool, now time.Time) 
 
 // Empty, already registered polls can wait on a read. The write transaction
 // still repeats authorization and decides the claim under the revision lock.
-func (s *State) pollMayWrite(queue, domain, worker string, allowAgent bool, now time.Time) bool {
+func (s *State) pollMayWrite(queue, domain string, allowAgent bool, now time.Time) bool {
 	key := queueKey(queue, domain)
-	seen, ok := s.Workers[key+"/"+worker]
-	if !ok || now.Sub(seen.Seen) >= 10*time.Second || s.schedulerDue(now) {
+	if s.schedulerDue(now) {
 		return true
 	}
 	if _, paused := s.PausedQueues[key]; paused {
@@ -214,7 +223,9 @@ func (a *api) pollState(ctx context.Context, queue, domain, worker string, count
 	write, err := a.store.readActive(func(s *State) any {
 		now := time.Now().UTC()
 		grantErr = s.permitWorkerQueue(caller, queue, domain, now)
-		return grantErr == nil && s.pollMayWrite(queue, domain, worker, allowAgent, now)
+		// PostgreSQL already handled presence before the scheduler fallback.
+		renew := a.store.pg == nil && s.presenceDue(queueKey(queue, domain)+"/"+worker, now)
+		return grantErr == nil && (renew || s.pollMayWrite(queue, domain, allowAgent, now))
 	})
 	if err != nil {
 		return nil, time.Time{}, err
@@ -227,6 +238,9 @@ func (a *api) pollState(ctx context.Context, queue, domain, worker string, count
 			now := time.Now().UTC()
 			if err := s.permitWorkerQueue(caller, queue, domain, now); err != nil {
 				return err
+			}
+			if a.store.pg == nil {
+				s.recordPresence(queue, domain, worker, now)
 			}
 			claims, readyAt = s.pollFor(queue, domain, worker, count, legacy, allowAgent, now, caller.ID)
 			for _, claim := range claims {

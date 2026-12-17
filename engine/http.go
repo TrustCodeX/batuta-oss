@@ -911,7 +911,7 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 }
 
 func (a *api) workers(w http.ResponseWriter, r *http.Request) error {
-	return a.showActive(w, func(s *State) any {
+	return a.showPresence(w, func(s *State) any {
 		workers := []Worker{}
 		for _, worker := range s.Workers {
 			workers = append(workers, worker)
@@ -922,7 +922,7 @@ func (a *api) workers(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) queues(w http.ResponseWriter, r *http.Request) error {
-	return a.showActive(w, func(s *State) any {
+	return a.showPresence(w, func(s *State) any {
 		queues := queueDetails(s)
 		for key := range a.store.transportDefaults {
 			if queues[key] == nil {

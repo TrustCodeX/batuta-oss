@@ -113,3 +113,36 @@ e trava a linha da instalação. O primeiro registro ainda exige a trava exclusi
 O PostgreSQL cria o índice GIN `batuta_task_ids_v1` de forma concorrente na
 inicialização. Reserve tempo e espaço antes de colocar a réplica em serviço.
 O índice cobre as tentativas históricas e as tarefas atuais.
+
+## Worker presence · Presença de workers
+
+PostgreSQL stores the last poll in the existing `workers` records. Every
+queue, domain and worker combination has its own ten-second renewal window.
+A presence write no longer locks or increments `batuta_revision`. For scoped
+tokens the write checks the credential validated by the poll against the
+current row, locking that row against revocation. A lease still requires a
+separate authorized claim. A recent poll does not imply a successful claim.
+
+Worker and queue views, the overview, Conductor poll data and Prometheus
+refresh presence even on a revision cache hit. During a rolling upgrade,
+older replicas may show stale presence until the next revision. No schema
+migration or data copy is required. Use `batuta_worker_presence_seconds` for
+renewal attempts, including errors and concurrent attempts suppressed by
+the ten-second window. Older replicas report `worker_renew` under revision
+metrics. Neither series counts unique workers.
+
+O PostgreSQL mantém o último poll nos registros existentes de `workers`.
+Cada combinação de fila, domínio e worker tem sua própria janela de dez
+segundos. A renovação deixa de travar ou incrementar `batuta_revision`.
+Para tokens restritos, a gravação confere a credencial validada no poll
+e bloqueia sua linha contra revogação concorrente. A reserva de uma tarefa
+continua exigindo autorização separada. Um poll recente pode ter retornado vazio.
+
+As consultas de workers e filas, a visão geral, os dados de poll do Conductor
+e o Prometheus atualizam a presença mesmo quando a revisão está em cache.
+Durante a troca de versões, réplicas antigas podem mostrar a presença anterior
+até a próxima revisão. A atualização dispensa migração e cópia de dados.
+O histograma `batuta_worker_presence_seconds` mede tentativas, incluindo
+erros e concorrentes que a janela de dez segundos impediu de gravar.
+Réplicas antigas registram `worker_renew` nas métricas de revisão.
+Nenhuma das duas séries conta workers únicos.

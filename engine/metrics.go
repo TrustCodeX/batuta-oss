@@ -67,7 +67,7 @@ func (a *api) overview(w http.ResponseWriter, r *http.Request) error {
 		return a.show(w, func(s *State) any { return currentOverview(s, now) })
 	}
 	var result overview
-	if _, err := a.store.readActive(func(s *State) any {
+	if _, err := a.store.readPresence(func(s *State) any {
 		result = currentOverview(s, now)
 		return nil
 	}); err != nil {
@@ -157,7 +157,7 @@ func (c engineCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, bound := range workflowBuckets {
 		buckets[bound] = 0
 	}
-	if _, err := c.store.readActive(func(s *State) any {
+	if _, err := c.store.readPresence(func(s *State) any {
 		current = currentOverview(s, now)
 		for _, schedule := range s.Schedules {
 			if schedule.Enabled {
@@ -287,7 +287,7 @@ func newRequestMetrics(store *Store) requestMetrics {
 	registry := prometheus.NewRegistry()
 	if store.pg != nil {
 		m := store.pg.revisionMetrics
-		registry.MustRegister(m.seconds, m.transactions, m.reloads)
+		registry.MustRegister(m.seconds, m.transactions, m.reloads, m.presence)
 	}
 	registry.MustRegister(engineCollector{store}, m.requests, m.latency, m.active,
 		prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))

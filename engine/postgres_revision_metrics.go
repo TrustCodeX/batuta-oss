@@ -22,6 +22,7 @@ func revisionCaller(fn any) string {
 }
 
 type revisionMetrics struct {
+	presence     prometheus.Histogram
 	seconds      *prometheus.HistogramVec
 	transactions *prometheus.CounterVec
 	reloads      *prometheus.CounterVec
@@ -30,6 +31,7 @@ type revisionMetrics struct {
 func newRevisionMetrics() *revisionMetrics {
 	labels := []string{"operation", "scope", "mode"}
 	return &revisionMetrics{
+		presence: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "batuta_worker_presence_seconds", Help: "PostgreSQL worker presence renewal attempts, including conflicts and errors.", Buckets: prometheus.ExponentialBuckets(.0005, 2, 14)}),
 		seconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "batuta_revision_phase_seconds", Help: "Client-side revision transaction phase durations. Hold includes finalization and overlaps work phases.",
 			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5},
