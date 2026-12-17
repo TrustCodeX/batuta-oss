@@ -246,7 +246,7 @@ func (a *api) conductorImport(w http.ResponseWriter, r *http.Request) error {
 		return problem(400, err.Error())
 	}
 	var result Definition
-	err := a.store.update(func(s *State) error {
+	err := a.store.updateExecution(func(s *State) error {
 		d, err := importConductor(source, s.TaskDefinitions)
 		if err != nil {
 			return problem(400, err.Error())
@@ -290,7 +290,7 @@ func (a *api) conductorMetadata(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.show(w, func(s *State) any {
+	return a.showActive(w, func(s *State) any {
 		d, ok := s.definition(r.PathValue("name"), v, false)
 		if !ok {
 			return nil
@@ -316,7 +316,7 @@ func conductorDefView(d Definition) Object {
 
 func (a *api) conductorTaskDefs(w http.ResponseWriter, r *http.Request) error {
 	if r.Method == http.MethodGet {
-		return a.show(w, func(s *State) any {
+		return a.showActive(w, func(s *State) any {
 			defs := []taskDefinition{}
 			for _, d := range s.TaskDefinitions {
 				defs = append(defs, d)
@@ -339,7 +339,7 @@ func (a *api) conductorTaskDefs(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateExecution(func(s *State) error {
 		for _, d := range defs {
 			if d.EnforceSchema != nil && *d.EnforceSchema {
 				if err := s.pinPair(&d.InputSchema, &d.OutputSchema); err != nil {
@@ -560,7 +560,7 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 	if callback < 0 || callback > 31536000 || callback != float64(int(callback)) {
 		return problem(400, "callbackAfterSeconds inválido")
 	}
-	err := a.store.update(func(s *State) error {
+	err := a.store.updateConductorTask("conductor_update", runID, authenticatedPrincipal(r).Worker, func(s *State) error {
 		run, t, step := s.findTask(id)
 		if t == nil || run.ID != runID {
 			return problem(404, "tarefa não encontrada")

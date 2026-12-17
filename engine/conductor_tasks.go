@@ -9,7 +9,7 @@ import (
 )
 
 func (a *api) getTaskDef(w http.ResponseWriter, r *http.Request) error {
-	return a.show(w, func(s *State) any {
+	return a.showActive(w, func(s *State) any {
 		def, ok := s.TaskDefinitions[r.PathValue("name")]
 		if !ok {
 			return nil
@@ -26,7 +26,7 @@ func (a *api) putTaskDef(w http.ResponseWriter, r *http.Request) error {
 	if err := validateTaskDefinition(def); err != nil {
 		return err
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateExecution(func(s *State) error {
 		if def.EnforceSchema != nil && *def.EnforceSchema {
 			if err := s.pinPair(&def.InputSchema, &def.OutputSchema); err != nil {
 				return problem(400, err.Error())
@@ -43,7 +43,7 @@ func (a *api) putTaskDef(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) deleteTaskDef(w http.ResponseWriter, r *http.Request) error {
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateExecution(func(s *State) error {
 		name := r.PathValue("name")
 		if _, ok := s.TaskDefinitions[name]; !ok {
 			return problem(404, "task definition não encontrada")
@@ -60,7 +60,7 @@ func (a *api) deleteTaskDef(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) conductorTask(w http.ResponseWriter, r *http.Request) error {
-	return a.show(w, func(s *State) any {
+	return a.showTask(w, r, func(s *State) any {
 		run, t, _ := s.findTask(r.PathValue("id"))
 		if t == nil {
 			return nil
@@ -70,7 +70,7 @@ func (a *api) conductorTask(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) conductorAck(w http.ResponseWriter, r *http.Request) error {
-	return a.show(w, func(s *State) any {
+	return a.showTask(w, r, func(s *State) any {
 		run, t, step := s.findTask(r.PathValue("id"))
 		if t == nil {
 			return false
@@ -88,7 +88,7 @@ func (a *api) conductorAck(w http.ResponseWriter, r *http.Request) error {
 func (a *api) conductorLogs(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	if r.Method == http.MethodGet {
-		return a.show(w, func(s *State) any {
+		return a.showTask(w, r, func(s *State) any {
 			_, t, _ := s.findTask(id)
 			if t == nil {
 				return nil
@@ -124,7 +124,7 @@ func (a *api) conductorLogs(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(message) == "" || len(message) > 16384 {
 		return problem(400, "log inválido")
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateConductorTask("conductor_log", id, authenticatedPrincipal(r).Worker, func(s *State) error {
 		run, t, step := s.findTask(id)
 		if t == nil {
 			return problem(404, "tarefa não encontrada")

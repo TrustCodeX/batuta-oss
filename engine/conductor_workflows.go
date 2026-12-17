@@ -206,7 +206,7 @@ func (a *api) executeWorkflow(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) conductorDefinitions(w http.ResponseWriter, r *http.Request) error {
 	if r.Method == http.MethodGet {
-		return a.show(w, func(s *State) any {
+		return a.showActive(w, func(s *State) any {
 			definitions := []Definition{}
 			for _, versions := range s.Definitions {
 				for _, definition := range versions {
@@ -245,7 +245,7 @@ func (a *api) conductorDefinitions(w http.ResponseWriter, r *http.Request) error
 	if len(definitions) == 0 || len(definitions) > 100 {
 		return problem(400, "envie entre 1 e 100 definições")
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateExecution(func(s *State) error {
 		for _, item := range definitions {
 			var source conductorDefinition
 			if err := json.Unmarshal(item, &source); err != nil {

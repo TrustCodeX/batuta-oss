@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 // Maintain a small working set even when older replicas write to the
@@ -201,31 +202,62 @@ func (s *Store) startIndependent(name string, version int, key string, fn func(*
 
 func (s *Store) settleIndependent(id string, caller workerAuthorization, fn func(*State) error) (bool, error) {
 	return s.independentUpdate("settle", func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
-		var raw, cred []byte
-		err := tx.QueryRowContext(ctx, `SELECT r.payload,(SELECT payload FROM batuta_record WHERE bucket='workerCredentials' AND record_key=$2)
+		row := tx.QueryRowContext(ctx, `SELECT r.payload,(SELECT payload FROM batuta_record WHERE bucket='workerCredentials' AND record_key=$2)
    FROM batuta_active_run a JOIN batuta_record r ON r.bucket='runs' AND r.record_key=a.record_key
-   WHERE a.task_ids @> ARRAY[$1::text] FOR UPDATE OF r`, id, caller.ID).Scan(&raw, &cred)
+   WHERE a.task_ids @> ARRAY[$1::text] FOR UPDATE OF r`, id, caller.ID)
+		run, err := loadTaskRun(row, state, caller)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		if err != nil {
 			return true, err
 		}
-		run := new(Run)
-		if err = json.Unmarshal(raw, run); err != nil {
-			return true, err
-		}
 		if run.Parent != "" || !independent(run.Definition) {
 			return false, nil
 		}
-		if cred != nil {
-			var c workerCredential
-			if err = json.Unmarshal(cred, &c); err != nil {
-				return true, err
-			}
-			state.WorkerCredentials = map[string]workerCredential{caller.ID: c}
-		}
-		state.Runs[run.ID] = run
 		return true, nil
 	}, fn)
+}
+
+// Registrations for the same credential serialize on the installation row.
+// Credential issuance and revocation take the exclusive revision lock. A new
+// installation still uses that lock to check uniqueness and append its audit.
+func (s *Store) refreshInstallation(caller workerAuthorization, apply func(*State) error) (bool, error) {
+	return s.independentUpdate("extension_register", func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
+		var raw, cred []byte
+		err := tx.QueryRowContext(ctx, `SELECT payload,(SELECT payload FROM batuta_record WHERE bucket='workerCredentials' AND record_key=$1)
+ FROM batuta_record WHERE bucket='extensions' AND record_key=$1 FOR UPDATE`, caller.ID).Scan(&raw, &cred)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return true, err
+		}
+		var existing installation
+		if err = json.Unmarshal(raw, &existing); err != nil {
+			return true, err
+		}
+		state.Extensions = map[string]installation{caller.ID: existing}
+		return true, loadCredential(state, caller, cred)
+	}, apply)
+}
+
+// Polling and registration authenticate frequently. Mutations still validate
+// the credential again in the same transaction as the affected row.
+func (pg *postgresStore) authorizeWorker(id, digest string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
+	defer cancel()
+	var raw []byte
+	err := pg.db.QueryRowContext(ctx, "SELECT payload FROM batuta_record WHERE bucket='workerCredentials' AND record_key=$1", id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var value workerCredential
+	if err = json.Unmarshal(raw, &value); err != nil {
+		return false, err
+	}
+	return isWorkerCredentialActive(value, digest, time.Now()), nil
 }

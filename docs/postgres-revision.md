@@ -12,8 +12,9 @@ to publish its revision while another publisher commits.
   include intentional fallbacks and no-op replays. A failed commit can have an
   unknown outcome. An already closed transaction may have timed out.
 - `batuta_revision_reloads_total` counts reloads after a competing revision change.
-- `batuta_revision_phase_seconds` measures the phases below. Transactions which
-  never request the lock, such as empty retention sweeps, are excluded.
+- `batuta_revision_phase_seconds` measures the phases below. Failed snapshot preparation uses
+  `mode="none"` and `outcome="prepare_error"` without a wait or hold sample.
+  Empty retention sweeps are excluded.
 
 The engine logs the operation, scope, mode, PostgreSQL backend PID, outcome and
 phase durations after finalization when preparation, wait or hold individually
@@ -32,8 +33,9 @@ atrasar uma escrita exclusiva ou aguardar outra publicação da revisão.
   incluem caminhos alternativos e repetições sem alterações. Uma falha no commit
   pode ter resultado desconhecido. O encerramento antecipado pode indicar timeout.
 - `batuta_revision_reloads_total` conta releituras após alteração concorrente da revisão.
-- `batuta_revision_phase_seconds` mede as fases abaixo. Transações que não chegam
-  a pedir a trava, como uma retenção sem candidatos, ficam fora da contagem.
+- `batuta_revision_phase_seconds` mede as fases abaixo. Falhas na preparação
+  do estado usam `mode="none"` e `outcome="prepare_error"`, sem amostra de espera
+  ou posse da trava. Retenções sem candidatos ficam fora da contagem.
 
 Quando a preparação, a espera ou a posse da trava atinge 100 ms individualmente,
 o log após a finalização inclui operação, escopo, modo, PID do PostgreSQL,
