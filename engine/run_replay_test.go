@@ -76,6 +76,121 @@ func TestRunReplayIsAtomicAndPersistsAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestRestartValidatesBeforeCancelAndReplaysOnce(t *testing.T) {
+	store, err := openStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&api{store, testAdmin, testWorker}).router()
+	checkRestart(t, h, h)
+}
+
+func TestPostgresRestartAcrossReplicas(t *testing.T) {
+	_, dsn := notificationDB(t)
+	open := func() http.Handler {
+		store, err := openPostgres(dsn, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.close() })
+		return (&api{store, testAdmin, testWorker}).router()
+	}
+	checkRestart(t, open(), open())
+}
+
+func checkRestart(t *testing.T, h, other http.Handler) {
+	t.Helper()
+	const workflow = "/api/workflows/orders/1"
+	call(t, h, "PUT", workflow, testAdmin, `{"inputSchema":{"schema":{"type":"object","required":["id"]}},
+		"steps":[{"id":"work","type":"WORKER","queue":"jobs"}]}`, 201)
+	original := parse[Run](t, call(t, h, "POST", workflow+"/start", testAdmin,
+		`{"input":{"id":"first"},"correlationId":"cart","priority":7,"taskToDomain":{"jobs":"north"}}`, 201))
+	path := "/api/runs/" + original.ID
+	get := func() Run { return parse[Run](t, call(t, other, "GET", path, testAdmin, "", 200)) }
+	call(t, h, "POST", path+"/restart", testAdmin, "", 409)
+	call(t, h, "POST", path+"/restart", testAdmin, `{"input":{"id":"other"}}`, 409)
+	for _, body := range []string{
+		`{"cancelCurrent":true,"input":{}}`, `{"cancelCurrent":true,"input":[]}`,
+		`{"cancelCurrent":true,"priority":100}`, `{"cancelCurrent":true,"taskToDomain":{"jobs":"bad domain"}}`,
+		`{"cancelCurrent":true,"unknown":true}`, `null`, `{"cancelCurrent":true,"input":null}`,
+		`{"cancelCurrent":true,"taskToDomain":{"jobs":null}}`, `{"cancelCurrent":true,"priority":null}`,
+	} {
+		call(t, h, "POST", path+"/restart", testAdmin, body, 400)
+	}
+	if prior := get(); prior.Status != "RUNNING" || last(&prior, "work").Status != "QUEUED" {
+		t.Fatal("invalid request interrupted the original run")
+	}
+	call(t, h, "POST", path+"/pause", testAdmin, "", 200)
+	const body = `{"cancelCurrent":true,"input":{"id":"second"},"correlationId":"","priority":0,"taskToDomain":{}}`
+	replies := make(chan *httptest.ResponseRecorder, 4)
+	for i := range cap(replies) {
+		replica := []http.Handler{h, other}[i%2]
+		go func() { replies <- replayCall(replica, path+"/restart", "replace", body) }()
+	}
+	var id string
+	for range cap(replies) {
+		response := <-replies
+		if response.Code != 200 {
+			t.Fatalf("restart failed: %s", response.Body)
+		}
+		run := parse[Run](t, response.Body.Bytes())
+		if (id != "" && id != run.ID) || run.ID == original.ID || run.Previous != original.ID || run.Status != "RUNNING" ||
+			run.Input["id"] != "second" || run.Correlation != "" || run.Priority != 0 || len(run.Domains) != 0 ||
+			last(&run, "work").Domain != "" || last(&run, "work").ID == last(&original, "work").ID {
+			t.Fatalf("unexpected replacement: %+v", run)
+		}
+		id = run.ID
+	}
+	if prior := get(); prior.Status != "CANCELED" || last(&prior, "work").Status != "CANCELED" ||
+		prior.Input["id"] != "first" || prior.Correlation != "cart" || prior.Priority != 7 || prior.Domains["jobs"] != "north" {
+		t.Fatal("restart changed the original parameters or left a task active")
+	}
+	for _, action := range []string{"run.cancel", "run.restart"} {
+		audit := parse[struct{ Items []AuditEntry }](t, call(t, other, "GET", "/api/audit?action="+action, testAdmin, "", 200))
+		if len(audit.Items) != 1 || audit.Items[0].Target != original.ID {
+			t.Fatalf("expected exactly one %s event: %+v", action, audit)
+		}
+	}
+	// A second operator seeing the old active state must not create another run.
+	call(t, h, "POST", path+"/restart", testAdmin, body, 409)
+	changed := strings.Replace(body, `,"taskToDomain":{}`, "", 1)
+	if replayCall(h, path+"/restart", "replace", changed).Code != 409 {
+		t.Fatal("omitting a domain override reused another request")
+	}
+	again := parse[Run](t, call(t, h, "POST", path+"/restart", testAdmin, `{"input":{"id":"third"}}`, 200))
+	if again.Input["id"] != "third" || again.Priority != 7 || again.Correlation != "cart" || last(&again, "work").Domain != "north" {
+		t.Fatal("partial replacement did not inherit dispatch settings")
+	}
+}
+
+func TestRestartRespectsQueueAndRestartable(t *testing.T) {
+	store, err := openStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&api{store, testAdmin, testWorker}).router()
+	const workflow = "/api/workflows/restart-limit"
+	const body = `{"cancelCurrent":true}`
+	call(t, h, "PUT", workflow+"/1", testAdmin, `{"restartable":false,"steps":[{"id":"wait","type":"HUMAN"}]}`, 201)
+	call(t, h, "PUT", workflow+"/2", testAdmin, `{"steps":[{"id":"wait","type":"HUMAN"}]}`, 201)
+	call(t, h, "PUT", workflow+"/concurrency", testAdmin, `{"limit":1}`, 200)
+	start := func(version string) Run {
+		return parse[Run](t, call(t, h, "POST", workflow+"/"+version+"/start", testAdmin, `{"input":{"n":"1"}}`, 201))
+	}
+	active, queued := start("1"), start("2")
+	call(t, h, "POST", "/api/runs/"+active.ID+"/restart", testAdmin, body, 409)
+	next := parse[Run](t, call(t, h, "POST", "/api/runs/"+queued.ID+"/restart", testAdmin, body, 200))
+	if queued.Status != "QUEUED" || next.Status != "QUEUED" || next.Input["n"] != "1" || next.Previous != queued.ID ||
+		next.Definition.Version != 2 || next.AdmissionOrder <= queued.AdmissionOrder {
+		t.Fatalf("restart bypassed workflow admission: %+v", next)
+	}
+	for id, status := range map[string]string{active.ID: "RUNNING", queued.ID: "CANCELED"} {
+		if parse[Run](t, call(t, h, "GET", "/api/runs/"+id, testAdmin, "", 200)).Status != status {
+			t.Fatalf("original %s should be %s", id, status)
+		}
+	}
+}
+
 func TestManualScheduleReplayOnlyFiresOnce(t *testing.T) {
 	store, err := openStore("")
 	if err != nil {

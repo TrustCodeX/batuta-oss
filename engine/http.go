@@ -685,7 +685,16 @@ func runResponse(r *http.Request, run *Run) any {
 }
 
 func (a *api) action(w http.ResponseWriter, r *http.Request) error {
-	run, err := a.performRunAction(r, r.PathValue("action"))
+	action := r.PathValue("action")
+	var restart *restartRequest
+	if action == "restart" && r.ContentLength != 0 {
+		var err error
+		restart, err = decodeRestart(w, r)
+		if err != nil {
+			return err
+		}
+	}
+	run, err := a.performRunAction(r, action, restart)
 	if err != nil {
 		return err
 	}

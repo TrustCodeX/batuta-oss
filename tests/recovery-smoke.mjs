@@ -47,14 +47,14 @@ try {
     await page.getByLabel("Token de acesso").fill(admin);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.getByRole("button", { name: "Pausar fila", exact: true }).click();
-    const pause = page.getByRole("dialog", { name: "Pausar fila", exact: true });
+    const pause = page.getByRole("dialog", { name: "Pausar fila?", exact: true });
     await pause.getByLabel("Motivo (opcional)").fill("Pausa demonstrativa");
     paused = true;
     await pause.getByRole("button", { name: "Pausar fila", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Pausa demonstrativa" }).waitFor();
     await request("POST", "/api/worker/poll/" + name, { workerId: name, domain }, 204, credential.token);
     await page.getByRole("button", { name: "Retomar fila", exact: true }).click();
-    const resume = page.getByRole("dialog", { name: "Retomar fila", exact: true });
+    const resume = page.getByRole("dialog", { name: "Retomar fila?", exact: true });
     await resume.getByRole("button", { name: "Retomar fila", exact: true }).click();
     await page.getByRole("button", { name: "Pausar fila", exact: true }).waitFor();
     paused = false;

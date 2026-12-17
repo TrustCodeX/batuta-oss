@@ -492,7 +492,7 @@ func (a *api) conductorAction(w http.ResponseWriter, r *http.Request) error {
 	if r.Method == http.MethodDelete {
 		action = "cancel"
 	}
-	next, err := a.performRunAction(r, action)
+	next, err := a.performRunAction(r, action, nil)
 	if err != nil {
 		return err
 	}

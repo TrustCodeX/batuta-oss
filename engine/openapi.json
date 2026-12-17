@@ -1845,7 +1845,46 @@
     },
     "/api/runs/{id}/restart": {
       "post": {
-        "summary": "restart em uma execução",
+        "summary": "Reinicia o workflow do início, na versão da execução original",
+        "description": "Cria outra execução ligada à original por previousId. Sem corpo, reutiliza os parâmetros de uma execução encerrada. Para uma execução em andamento, pausada ou na fila, envie cancelCurrent=true. O motor valida a entrada antes de cancelar e gravar a nova execução na mesma transação. Retorna HTTP 409 se o estado não corresponder ao pedido, a versão bloquear reinícios ou a chave tiver sido usada com outros parâmetros.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "cancelCurrent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Exige uma execução ainda ativa e autoriza seu cancelamento."
+                  },
+                  "input": {
+                    "type": "object",
+                    "description": "Substitui toda a entrada. Omita para reutilizar a original."
+                  },
+                  "correlationId": {
+                    "type": "string",
+                    "description": "Omita para manter a correlação. Envie uma string vazia para removê-la. Limite de 200 bytes."
+                  },
+                  "priority": {
+                    "type": "integer",
+                    "minimum": -99,
+                    "maximum": 99,
+                    "description": "Omita para manter a prioridade original."
+                  },
+                  "taskToDomain": {
+                    "type": "object",
+                    "maxProperties": 200,
+                    "additionalProperties": { "type": "string" },
+                    "description": "Substitui o mapa de domínios por fila. Omita para preservar ou envie {} para limpar."
+                  }
+                }
+              }
+            }
+          }
+        },
         "tags": [
           "Execuções"
         ],
@@ -12794,6 +12833,13 @@
           },
           "correlationId": {
             "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "taskToDomain": {
+            "type": ["object", "null"],
+            "additionalProperties": { "type": "string" }
           },
           "parentId": {
             "type": "string"

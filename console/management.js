@@ -86,10 +86,6 @@ export async function management(root, tab, ui) {
   if (!root.isConnected) return;
   const afterSave = () => { announce("Configuração salva."); return route(); };
 
-  function remove(path, name, label) {
-    return modal(label, '<p>' + escape(name) + '</p>', "Remover", () => api(path, "DELETE"), route);
-  }
-
   function schedules() {
     const rows = items.map((schedule, index) => [
       '<strong>' + escape(schedule.name) + '</strong>' + (schedule.lastError ? '<br><small class="form-error">' + escape(schedule.lastError) + '</small>' : ""),
@@ -172,13 +168,18 @@ export async function management(root, tab, ui) {
     items.forEach((item, index) => {
       const endpoint = "/api/schedules/" + encodeURIComponent(item.name);
       action(view, "edit-" + index, () => edit(item));
-      action(view, "remove-" + index, () => remove(endpoint, item.name, "Remover agendamento"));
+      action(view, "remove-" + index, () => ui.confirmation({
+        title: "Remover este agendamento?", target: item.name, confirm: "Remover agendamento", danger: true,
+        description: "O agendamento deixará de iniciar novas execuções. As que já começaram continuarão normalmente.",
+      }, () => api(endpoint, "DELETE"), route));
       action(view, "run-" + index, () => {
         let run;
-        const key = crypto.randomUUID?.();
-        const options = key ? { headers: { "Idempotency-Key": key } } : {};
-        modal("Executar agendamento", '<p>' + escape(item.name) + '</p>', "Iniciar execução",
-          async () => { run = await api(endpoint + "/run", "POST", undefined, options); }, () => { location.hash = "#/runs/" + encodeURIComponent(run.id); });
+        const headers = ui.replayHeaders();
+        ui.confirmation({
+          title: "Executar agendamento agora?", target: item.name, detail: item.workflow + (item.version ? " · v" + item.version : ""),
+          description: "Uma execução será iniciada agora com os parâmetros do agendamento.", confirm: "Iniciar execução",
+        }, async () => { run = await api(endpoint + "/run", "POST", undefined, { headers }); },
+        () => { location.hash = "#/runs/" + encodeURIComponent(run.id); });
       });
     });
   }
@@ -201,7 +202,10 @@ export async function management(root, tab, ui) {
     action(view, "new", () => edit());
     items.forEach((item, index) => {
       action(view, "edit-" + index, () => edit(item));
-      action(view, "remove-" + index, () => remove("/api/metadata/taskdefs/" + encodeURIComponent(item.name), item.name, "Remover política da fila"));
+      action(view, "remove-" + index, () => ui.confirmation({
+        title: "Remover a política da fila?", target: item.name, dismiss: "Manter política", confirm: "Remover política", danger: true,
+        description: "A fila deixará de usar os limites e as regras de repetição desta política.",
+      }, () => api("/api/metadata/taskdefs/" + encodeURIComponent(item.name), "DELETE"), route));
     });
   }
 
@@ -270,16 +274,21 @@ async function showLocalUsers(view, ui) {
     }), saved));
   users.forEach((user, index) => {
     const path = "/api/users/" + encodeURIComponent(user.username);
-    action(view, "password-" + index, () => modal("Redefinir senha", '<p>' + escape(user.username) +
-      ' precisará entrar novamente.</p>' + password, "Salvar senha",
-      data => api(path, "PATCH", { password: data.get("password") }), saved));
+    action(view, "password-" + index, () => ui.confirmation({
+      title: "Redefinir a senha?", target: user.username, dismiss: "Manter senha", confirm: "Redefinir senha", danger: true,
+      description: "A senha atual deixará de funcionar e o usuário precisará entrar novamente.", fields: password,
+    }, data => api(path, "PATCH", { password: data.get("password") }), saved));
     if (user.username !== "admin") {
-      action(view, "role-" + index, () => modal("Alterar papel", '<p>' + escape(user.username) +
-        ' precisará entrar novamente.</p>' + roleField(user.role), "Salvar papel",
-        data => api(path, "PATCH", { role: data.get("role") }), saved));
+      action(view, "role-" + index, () => ui.confirmation({
+        title: "Alterar o papel do usuário?", target: user.username, dismiss: "Manter papel", confirm: "Alterar papel",
+        description: "O usuário precisará entrar novamente para acessar o console com as novas permissões.", fields: roleField(user.role),
+      }, data => api(path, "PATCH", { role: data.get("role") }), saved));
       const label = user.disabled ? "Reativar" : "Desativar";
-      action(view, "toggle-" + index, () => modal(label + " usuário", '<p>' + escape(user.username) + '</p>', label,
-        () => api(path, "PATCH", { disabled: !user.disabled }), saved));
+      action(view, "toggle-" + index, () => ui.confirmation({
+        title: label + " este usuário?", target: user.username, confirm: label + " usuário", danger: !user.disabled,
+        dismiss: user.disabled ? "Manter desativado" : "Manter ativo",
+        description: user.disabled ? "O usuário poderá entrar novamente no console." : "O usuário perderá o acesso ao console até a reativação.",
+      }, () => api(path, "PATCH", { disabled: !user.disabled }), saved));
     }
   });
 }
@@ -365,10 +374,11 @@ async function showCredentials(view, ui) {
     action(view, "new", create);
     action(view, "previous", () => { offset = Math.max(offset - limit, 0); return load(); });
     action(view, "next", () => { offset += limit; return load(); });
-    result.items.forEach((item, index) => action(view, "revoke-" + index, () => modal(
-      "Revogar credencial", '<p>' + escape(item.name) +
-        ' perderá o acesso imediatamente. As tarefas em execução seguem a política de expiração do lease.</p>',
-      "Confirmar revogação", () => api(endpoint + "/" + encodeURIComponent(item.id) + "/revoke", "POST"), load)));
+    result.items.forEach((item, index) => action(view, "revoke-" + index, () => ui.confirmation({
+      title: "Revogar esta credencial?", target: item.name, detail: item.id,
+      dismiss: "Manter credencial", confirm: "Revogar credencial", danger: true,
+      description: "O worker perderá o acesso imediatamente. As tarefas em andamento seguirão a política de expiração da reserva.",
+    }, () => api(endpoint + "/" + encodeURIComponent(item.id) + "/revoke", "POST"), load)));
   }
 
   await load();
@@ -502,8 +512,11 @@ async function showSettings(view, ui) {
     action(view, "secret", () => edit("secret"));
     items.forEach((v, i) => {
       action(view, "edit-" + i, () => edit(v.kind, v));
-      action(view, "delete-" + i, () => modal("Excluir configuração", '<p>Excluir ' + escape(v.name + " de " + v.workflow + " / " + v.step) + '?</p>',
-        "Confirmar exclusão", () => api(endpoint + "/id/" + v.id, "DELETE"), load));
+      action(view, "delete-" + i, () => ui.confirmation({
+        title: "Excluir esta configuração?", target: v.name, detail: v.workflow + " / " + v.step + " · " + v.credential,
+        description: "O worker deixará de receber este valor na etapa indicada em todas as versões do workflow.",
+        confirm: "Excluir configuração", danger: true,
+      }, () => api(endpoint + "/id/" + v.id, "DELETE"), load));
     });
   }
   await load();

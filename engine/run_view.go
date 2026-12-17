@@ -181,6 +181,8 @@ func compactRun(r *Run, includeDefinition bool) Object {
 	if includeDefinition {
 		view["definition"] = graphDefinition(r.Definition)
 		view["input"] = r.Input
+		view["priority"] = r.Priority
+		view["taskToDomain"] = r.Domains
 	}
 	return view
 }

@@ -49,12 +49,12 @@ func (s *State) rememberRun(replay runReplay, run *Run) {
 	s.RunOperationReceipts[replay.key] = replayReceipt{RunID: run.ID, Fingerprint: replay.fingerprint}
 }
 
-func (a *api) performRunAction(r *http.Request, action string) (*Run, error) {
+func (a *api) performRunAction(r *http.Request, action string, restart *restartRequest) (*Run, error) {
 	id := r.PathValue("id")
 	var replay runReplay
 	if action == "restart" || action == "retry" {
 		var err error
-		replay, err = newRunReplay(r, action, id, nil)
+		replay, err = newRunReplay(r, action, id, restart)
 		if err != nil {
 			return nil, err
 		}
@@ -70,9 +70,17 @@ func (a *api) performRunAction(r *http.Request, action string) (*Run, error) {
 		if next != nil || err != nil {
 			return err
 		}
-		next, err = s.action(existing, action, time.Now().UTC())
+		now := time.Now().UTC()
+		if restart != nil {
+			next, err = s.restart(existing, *restart, now)
+		} else {
+			next, err = s.action(existing, action, now)
+		}
 		if err != nil {
 			return err
+		}
+		if restart != nil && restart.CancelCurrent {
+			s.audit(authenticatedPrincipal(r), "run.cancel", "run", existing.ID, existing.ID)
 		}
 		s.rememberRun(replay, next)
 		s.audit(authenticatedPrincipal(r), "run."+action, "run", existing.ID, next.ID)

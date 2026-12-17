@@ -135,20 +135,20 @@ try {
     await page.getByRole("button", { name: "Buscar pendências" }).click();
     const row = page.getByRole("row").filter({ hasText: name });
     await row.getByRole("button", { name: "Registrar decisão", exact: true }).click();
-    await page.getByRole("button", { name: "Salvar decisão", exact: true }).click();
+    await page.getByRole("button", { name: "Aprovar etapa", exact: true }).click();
     await row.waitFor({ state: "hidden" });
     await page.goto(liveRunURL.toString());
   } else {
     await approval.click();
     await page.getByRole("button", { name: "Registrar decisão" }).click();
-    await page.getByRole("button", { name: "Salvar decisão" }).click();
+    await page.getByRole("button", { name: "Aprovar etapa" }).click();
   }
   if (signalTest) {
     await page.getByRole("heading", { name: "Duração por tentativa" }).waitFor();
     await page.locator('batuta-flow [data-ref="receber-pagamento"][data-status="WAITING"]').waitFor();
     await page.getByRole("button", { name: "Enviar sinal" }).click();
     await page.getByLabel("Payload do sinal").fill('{"pedido":"BX42","pago":true}');
-    await page.getByRole("button", { name: "Enviar", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Enviar sinal", exact: true }).click();
     await page.getByRole("cell", { name: "Consumido", exact: true }).waitFor();
   }
   await page.locator(".heading").getByText("Concluída", { exact: true }).waitFor();

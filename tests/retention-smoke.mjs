@@ -59,6 +59,16 @@ try {
   await page.getByRole("button", { name: "Ações em lote", exact: true }).click();
   await page.getByRole("checkbox", { name: "Selecionar esta página", exact: true }).waitFor();
   assert.equal(await select(active.id).isEnabled(), true);
+  await select(active.id).check();
+  await page.getByRole("button", { name: "Executar ação em lote" }).click();
+  const bulk = page.getByRole("dialog", { name: "Aplicar ação em lote?" });
+  await bulk.getByRole("combobox").selectOption("cancel");
+  assert((await bulk.innerText()).includes(active.id));
+  assert(await bulk.getByRole("button", { name: "Cancelar execuções" }).evaluate(el => el.classList.contains("destructive")));
+  await bulk.getByRole("combobox").selectOption("pause");
+  assert(await bulk.getByRole("button", { name: "Pausar execuções" }).evaluate(el => el.classList.contains("primary")));
+  await page.keyboard.press("Escape");
+  assert.equal((await (await request("/api/runs/" + active.id)).json()).status, "RUNNING");
   await page.getByRole("button", { name: "Voltar à seleção para exclusão" }).click();
   await selectAll.check();
   for (const id of ids) assert.equal(await select(id).isChecked(), true);
@@ -69,6 +79,9 @@ try {
   await selectAll.check();
   await page.getByRole("button", { name: "Excluir selecionadas", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "Excluir execuções" });
+  await modal.getByText("Ver execuções selecionadas").click();
+  for (const id of ids) assert((await modal.innerText()).includes(id));
+  assert(!(await modal.innerText()).includes(active.id));
   await modal.getByLabel("Baixar exportação").check();
   const saved = page.waitForEvent("download");
   await modal.getByRole("button", { name: "Excluir execuções", exact: true }).click();

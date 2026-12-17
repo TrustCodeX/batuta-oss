@@ -270,6 +270,31 @@ dialog::backdrop { background: #1429228c; }
 .flow-expanded-dialog .flow-workspace { flex: 1; height: auto; min-height: 0; }
 dialog form { padding: 18px; }
 dialog .panel-head { position: sticky; top: 0; z-index: 1; background: #f7faf8; }
+dialog:has(.confirmation) { max-width: 440px; box-shadow: 0 16px 56px #10281f38; }
+dialog:has(.restart-fields:not([hidden])) { max-width: 560px; }
+dialog .confirmation { padding: 22px; gap: 16px; }
+.confirmation h2 { font-size: 1.35rem; letter-spacing: -.025em; }
+.confirmation-target { display: grid; gap: 4px; min-width: 0; padding: 11px 13px; background: var(--canvas); border-radius: 8px; }
+.confirmation-target code { color: var(--dim); font-size: .88rem; }
+.confirmation footer { justify-content: flex-end; padding-top: 4px; }
+.confirmation .button { min-height: 40px; }
+.confirmation .button:focus-visible { outline: 2px solid var(--accent); }
+.confirmation .destructive { background: #b12d36; border-color: #b12d36; color: white; }
+.confirmation .destructive:hover { background: #8a1f27; border-color: #8a1f27; }
+.confirmation fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.confirmation legend { font-weight: 650; padding: 0 0 6px; }
+.confirmation label.check { min-height: 32px; font-weight: 450; cursor: pointer; gap: 9px; }
+.confirmation .check input { margin: 0; width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
+.confirmation :is(input, select, textarea) { font-weight: 400; }
+.confirmation summary { cursor: pointer; }
+.confirmation-selection { display: grid; gap: 10px; padding-left: 18px; margin: 10px 0 0; max-height: 165px; overflow: auto; }
+.confirmation-selection code { color: var(--dim); font-size: .88rem; }
+.restart-fields[hidden] { display: none; }
+@media (max-width: 440px) {
+  dialog .confirmation { padding: 16px; gap: 12px; }
+  .confirmation footer { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .confirmation .button { min-height: 44px; }
+}
 .form-error { color: #962a2c; }
 #notice { position: fixed; right: 18px; bottom: 17px; max-width: min(350px, 90vw); z-index: 2; }
 #notice:not(:empty) { padding: 11px 15px; background: #142922; color: #f5fff8; border-radius: 8px; box-shadow: 0 4px 15px #24382a30; }
