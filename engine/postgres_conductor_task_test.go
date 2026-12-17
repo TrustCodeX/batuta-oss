@@ -42,7 +42,7 @@ func TestPostgresConductorTaskIsolation(t *testing.T) {
 	for i := 0; i < cap(codes); i++ {
 		h := []http.Handler{left, right}[i%2]
 		go func() {
-			req := httptest.NewRequest("POST", path+"/log?workerid=test", strings.NewReader("ok"))
+			req := httptest.NewRequest("POST", path+"/log?workerid=test", strings.NewReader(fmt.Sprintf("line-%d", i)))
 			req.Header.Set("Authorization", "Bearer "+testWorker)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
@@ -66,6 +66,15 @@ func TestPostgresConductorTaskIsolation(t *testing.T) {
 	logs := parse[[]Object](t, call(t, right, "GET", path+"/log", testAdmin, "", 200))
 	if len(logs) != 9 || logs[8]["log"] != "admin" {
 		t.Fatal(logs)
+	}
+	seen := map[string]bool{}
+	for _, entry := range logs[:8] {
+		seen[entry["log"].(string)] = true
+	}
+	for i := 0; i < 8; i++ {
+		if !seen[fmt.Sprintf("line-%d", i)] {
+			t.Fatalf("missing log %d in %v", i, logs)
+		}
 	}
 	if parse[Object](t, call(t, right, "GET", path, testAdmin, "", 200))["status"] != "COMPLETED" {
 		t.Fatal("missing historical task")
@@ -112,5 +121,40 @@ func TestPostgresRevisionPreparationError(t *testing.T) {
 	}
 	if !strings.Contains(revisionScrape(t, s), `mode="none",operation="TestPostgresRevisionPreparationError",outcome="prepare_error",scope="full"`) {
 		t.Fatal("missing preparation error")
+	}
+}
+
+func TestPostgresConductorRetriedTaskLogs(t *testing.T) {
+	_, dsn := notificationDB(t)
+	s, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	h := (&api{s, testAdmin, testWorker}).router()
+	call(t, h, "PUT", "/api/workflows/retry/1", testAdmin, `{"steps":[{"id":"job","type":"WORKER","queue":"retry","retries":1}]}`, 201)
+	run := parse[Run](t, call(t, h, "POST", "/api/workflows/retry/1/start", testAdmin, "{}", 201))
+	claim := func() string {
+		return parse[Object](t, call(t, h, "GET", "/api/tasks/poll/retry?workerid=test&timeout=0", testWorker, "", 200))["taskId"].(string)
+	}
+	first := claim()
+	call(t, h, "POST", "/api/tasks/"+first+"/log?workerid=test", testWorker, "before retry", 204)
+	update := func(id, status string, want int) {
+		body := fmt.Sprintf(`{"workflowInstanceId":%q,"taskId":%q,"workerId":"test","status":%q}`, run.ID, id, status)
+		call(t, h, "POST", "/api/tasks", testWorker, body, want)
+	}
+	update(first, "FAILED", 200)
+	second := claim()
+	if first == second {
+		t.Fatal("expected a new attempt")
+	}
+	update(first, "COMPLETED", 409)
+	update(second, "COMPLETED", 200)
+	logs := parse[[]Object](t, call(t, h, "GET", "/api/tasks/"+first+"/log", testAdmin, "", 200))
+	if len(logs) != 1 || logs[0]["log"] != "before retry" {
+		t.Fatal(logs)
+	}
+	if got := parse[[]Object](t, call(t, h, "GET", "/api/tasks/"+second+"/log", testAdmin, "", 200)); len(got) != 0 {
+		t.Fatal(got)
 	}
 }
