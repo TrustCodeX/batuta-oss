@@ -34,7 +34,7 @@ func (a *api) queueOverview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.show(w, func(s *State) any {
+	return a.showPresence(w, func(s *State) any {
 		counts, known := queueDetails(s)[queueKey(queue, domain)]
 		if _, configured := a.store.transportDefaults[queueKey(queue, domain)]; !known && !configured {
 			return nil

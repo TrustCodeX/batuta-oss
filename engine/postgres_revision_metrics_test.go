@@ -131,3 +131,29 @@ func TestPostgresRevisionAbortBeforeLock(t *testing.T) {
 		t.Error("failed acquisition counted as a hold or missing wait")
 	}
 }
+
+func TestPostgresRevisionFallback(t *testing.T) {
+	_, dsn := notificationDB(t)
+	s, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	h := (&api{s, testAdmin, testWorker}).router()
+	call(t, h, "PUT", "/api/workflows/gated/1", testAdmin, `{"steps":[{"id":"work","type":"WORKER","queue":"gated"},{"id":"review","type":"HUMAN","after":["work"]}]}`, 201)
+	run := parse[Run](t, call(t, h, "POST", "/api/workflows/gated/1/start", testAdmin, `{}`, 201))
+	task := parse[Object](t, call(t, h, "GET", "/api/tasks/poll/gated?workerid=test&timeout=0", testWorker, "", 200))
+	body, _ := json.Marshal(Object{"taskId": task["taskId"], "workflowInstanceId": run.ID, "workerId": "test", "status": "COMPLETED"})
+	call(t, h, "POST", "/api/tasks", testWorker, string(body), 200)
+	call(t, h, "POST", "/api/tasks", testWorker, `{}`, 404)
+	text := revisionScrape(t, s)
+	for _, want := range []string{
+		`mode="key_share",operation="(*api).conductorUpdate",outcome="fallback",scope="conductor_update"} 1`,
+		`mode="update",operation="(*api).conductorUpdate",outcome="committed",scope="execution"} 1`,
+		`mode="key_share",operation="(*api).conductorUpdate",outcome="rolled_back",scope="conductor_update"} 1`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}

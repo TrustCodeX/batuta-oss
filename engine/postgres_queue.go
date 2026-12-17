@@ -108,6 +108,7 @@ func (p queuePollRequest) allowAgent() bool {
 
 type queuePollState struct {
 	ready, paused, limited, renew bool
+	credential                    []byte
 }
 
 const postgresQueueProbe = `
@@ -125,16 +126,16 @@ SELECT
 
 func (p queuePollRequest) probe(ctx context.Context, db queuePollDB, now time.Time) (queuePollState, error) {
 	var state queuePollState
-	var credential []byte
 	key := queueKey(p.queue, p.domain)
 	err := db.QueryRowContext(ctx, postgresQueueProbe, p.queue, p.domain, p.allowAgent(), key, now, key+"/"+p.worker, p.caller.ID).
-		Scan(&state.ready, &state.paused, &state.limited, &state.renew, &credential)
+		Scan(&state.ready, &state.paused, &state.limited, &state.renew, &state.credential)
 	if err != nil || p.caller.ID == "" {
 		return state, err
 	}
+
 	var value workerCredential
-	if len(credential) > 0 {
-		if err := json.Unmarshal(credential, &value); err != nil {
+	if len(state.credential) > 0 {
+		if err := json.Unmarshal(state.credential, &value); err != nil {
 			return state, err
 		}
 	}
@@ -155,10 +156,13 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 	defer cancel()
 	p := queuePollRequest{queue: queue, domain: domain, worker: worker, count: count, legacy: legacy, caller: actingWorker(ctx)}
 	state, err := p.probe(ctx, s.pg.db, time.Now().UTC())
+	if err == nil && state.renew {
+		err = p.renewPresence(ctx, s.pg, state.credential)
+	}
 	if err != nil || state.limited {
 		return nil, state.limited, err
 	}
-	if !state.renew && (state.paused || !state.ready) {
+	if state.paused || !state.ready {
 		return nil, false, nil
 	}
 	if state.ready && !state.paused {
@@ -205,31 +209,8 @@ func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Clai
 		}
 	}
 
-	renewed := int64(0)
-	if state.renew {
-		key := queueKey(p.queue, p.domain) + "/" + p.worker
-		worker, err := json.Marshal(Worker{ID: p.worker, Queue: p.queue, Domain: p.domain, Seen: now})
-		if err != nil {
-			return nil, false, err
-		}
-		result, err := tx.ExecContext(ctx, `
-INSERT INTO batuta_record (bucket, record_key, payload) VALUES ('workers', $1, $2::jsonb)
-ON CONFLICT (bucket,record_key) DO UPDATE SET payload=excluded.payload
-WHERE (batuta_record.payload->>'seenAt')::timestamptz <= $3`, key, worker, now.Add(-10*time.Second))
-		if err != nil {
-			return nil, false, err
-		}
-		renewed, err = result.RowsAffected()
-		if err != nil {
-			return nil, false, err
-		}
-	}
 	if len(claims) > 0 {
 		trace.caller = "queue_claim"
-	} else if renewed != 0 {
-		trace.caller = "worker_renew"
-	}
-	if len(claims) > 0 || renewed != 0 {
 		trace.publishing()
 		if _, err := tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`); err != nil {
 			return nil, false, err

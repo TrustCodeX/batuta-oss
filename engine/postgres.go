@@ -118,7 +118,9 @@ func openPostgres(connection, importPath string) (*Store, error) {
 		return nil, fmt.Errorf("configuração PostgreSQL inválida")
 	}
 	db.SetMaxOpenConns(postgresPoolSize)
-	db.SetMaxIdleConns(4)
+	// Keep burst capacity warm across probe, credential and claim queries.
+	// Idle sessions still expire and the total connection budget stays fixed.
+	db.SetMaxIdleConns(postgresPoolSize)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	pg := &postgresStore{
 		revisionMetrics: newRevisionMetrics(),
@@ -203,12 +205,13 @@ func (s *Store) close() error {
 }
 
 func (s *Store) refreshPostgres() error {
-	return s.refreshProjection(false)
+	return s.refreshProjection(activeProjection)
 }
 
 // A full active cache also satisfies an execution-only read. The converse
 // requires reloading workers and schedule history, even at the same revision.
-func (s *Store) refreshProjection(executionOnly bool) error {
+func (s *Store) refreshProjection(kind projectionKind) error {
+	executionOnly := kind == executionProjection
 	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
 	defer cancel()
 	var revision int64
@@ -217,7 +220,13 @@ func (s *Store) refreshProjection(executionOnly bool) error {
 	if executionOnly {
 		aggregate = aggregateExecutionState
 	}
-	query := `SELECT revision, CASE WHEN revision = $1 THEN NULL ELSE ` + aggregate + ` END FROM batuta_revision WHERE id=1`
+	// Presence changes independently. Use the same MVCC snapshot for both
+	// projections and fetch just workers on an otherwise valid cache hit.
+	hit := "NULL"
+	if kind == presenceProjection {
+		hit = `(SELECT coalesce(jsonb_object_agg(record_key,payload),'{}'::jsonb)::text FROM batuta_record WHERE bucket='workers')`
+	}
+	query := `SELECT revision, CASE WHEN revision = $1 THEN ` + hit + ` ELSE ` + aggregate + ` END FROM batuta_revision WHERE id=1`
 	cached := s.pg.revision
 	if s.pg.executionOnly && !executionOnly {
 		cached = -1
@@ -226,6 +235,13 @@ func (s *Store) refreshProjection(executionOnly bool) error {
 		return err
 	}
 	if revision == cached {
+		if kind == presenceProjection {
+			var workers map[string]Worker
+			if err := json.Unmarshal([]byte(raw.String), &workers); err != nil {
+				return err
+			}
+			s.state.Workers = workers
+		}
 		return nil
 	}
 	state, err := decodeState([]byte(raw.String))
