@@ -403,6 +403,59 @@ try {
   await page.waitForURL("**/#/workflows/" + httpName + "/2");
   assert.deepEqual((await api(httpPath + "/2")).steps[0].input, { http_request: { ...request, uri }, extra: "preservar" });
 
+// Map a typed input through two steps, rename its source, then run the saved workflow.
+  const mapName = name + "-dados";
+  await page.goto(base + "/#/workflows/new");
+  await field("Nome do workflow").fill(mapName);
+  await page.getByText("Entradas do workflow", { exact: true }).click();
+  await button("+ Entrada").click();
+  await field("Nome do parâmetro").fill("total");
+  await page.locator("[data-input-type]").selectOption("number");
+  const mapDialog = page.getByRole("dialog", { name: "Mapear dados" });
+  const mapInput = step.locator('[data-parameters="input"]');
+  const openMap = async collection => {
+    await collection.locator(":scope > [data-map-data]").click();
+    await mapDialog.waitFor();
+    assert(await mapDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+  const selectField = async (heading, key) => {
+    const group = mapDialog.locator("details").filter({ has: page.getByText(heading, { exact: true }) });
+    if (await group.getAttribute("open") === null) await group.locator("summary").click();
+    await group.getByText(key, { exact: true }).click();
+  };
+  await openMap(mapInput);
+  await selectField("Entradas do workflow", "total");
+  await button("Adicionar após iniciar").click();
+  await choose("Definir dados");
+  await field("ID da etapa").fill("resumo");
+  await openMap(mapInput);
+  assert.equal(await mapDialog.getByText("Saída de resumo").count(), 0);
+  await mapDialog.getByLabel("Buscar dados").fill("iniciar total");
+  await selectField("Saída de iniciar", "total");
+  const link = mapInput.getByText("iniciar › Saída › total", { exact: true });
+  assert.ok(await link.isVisible());
+  assert.ok(await mapInput.getByLabel("Caminho da referência").isHidden());
+  await link.click();
+  assert.equal(await mapInput.getByLabel("Caminho da referência").inputValue(), "iniciar.output.total");
+  await link.click();
+  await mapInput.getByLabel("Chave", { exact: true }).fill("valor");
+  await mapInput.getByRole("button", { name: "Vincular dado" }).click();
+  await mapDialog.getByRole("button", { name: "Voltar" }).click();
+  await node("iniciar").click();
+  await field("ID da etapa").fill("origem");
+  await button("Aplicar alterações").click();
+  await page.getByText("Configuração do workflow", { exact: true }).click();
+  await page.getByText("Saída e variáveis", { exact: true }).click();
+  await openMap(fields("Saída da execução"));
+  await selectField("Saída de resumo", "valor");
+  await button("Publicar versão").click();
+  await page.waitForURL("**/#/workflows/" + mapName + "/1");
+  const mapped = await api("/api/workflows/" + mapName + "/1");
+  assert.equal(mapped.steps[1].input.valor, "${origem.output.total}");
+  const mappedRun = await api("/api/workflows/" + mapName + "/1/start", "POST", { input: { total: 42 } }, 201);
+  assert.equal(mappedRun.status, "COMPLETED");
+  assert.equal(mappedRun.output.valor, 42);
+
   const loopName = name + "-loop";
   const loopPath = "/api/workflows/" + loopName;
   const originalBody = [

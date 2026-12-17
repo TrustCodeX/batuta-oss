@@ -1,5 +1,6 @@
 import { switchCaseIndex } from "./flow.js";
-import { bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
+import { mappingSources, chooseData } from "./mapping.js";
+import { appendMappedField, referenceField, bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
 import { chooseNode, nodeCatalog, nodeIcon, nodeID } from "./nodes.js";
 
 const defaults = {
@@ -203,7 +204,9 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     }
     return [...fields.values()];
   }
-  const fieldMarkup = (field, value) => inputField("ext-" + field.key, escape(field.label) + (field.required ? " *" : ""), value ?? "");
+  const mappable = field => '<div class="mapping-field">' + field +
+    '<button type="button" class="map-link" data-map-data>Vincular dado</button></div>';
+  const fieldMarkup = (field, value) => mappable(inputField("ext-" + field.key, escape(field.label) + (field.required ? " *" : ""), value ?? ""));
   const draft = source ? structuredClone(source) : {
     name: "", version: 1, description: "", steps: [{ id: "iniciar", type: "SET" }], output: {},
   };
@@ -314,7 +317,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
 
   function conditionFields(condition) {
     return '<div class="builder-condition" data-condition>' +
-      inputField("", "Caminho da condição", condition.path, 'data-condition-path list="builder-paths" required') +
+      mappable(inputField("", "Caminho da condição", condition.path, 'data-condition-path list="builder-paths" required')) +
       valueFields(condition.equals, escape) + '<button class="button" type="button" data-remove-condition>Remover condição</button></div>';
   }
 
@@ -610,7 +613,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       delete otherInputs.http_request;
       simpleFields = '<div class="node-http"><label>Método<select name="httpMethod">' +
         options(methods.map(method => [method, method]), method) + '</select></label>' +
-        inputField("httpUri", "URL da requisição", uri, 'spellcheck="false" placeholder="https://…"') + '</div>';
+        mappable(inputField("httpUri", "URL da requisição", uri, 'spellcheck="false" placeholder="https://…"')) + '</div>';
       httpOptions = parameterFields("http-options", "Outros campos da requisição", rest, escape);
     }
     const settings = step.extension ? '<fieldset class="node-editor-fields stack"><legend>' + escape(selected?.title || "Extensão indisponível") +
@@ -770,6 +773,44 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     container.lastElementChild.querySelector("input").focus();
   }
 
+function mapData(control) {
+    const output = control.closest('[data-parameters="output"]');
+    // The workflow output can include the step currently being edited.
+    let available = output ? draft.steps : steps;
+    if (output && !scopes.length && ["SET", "NOOP", "SET_VARIABLE"].includes(steps[index].type)) {
+      const input = readCollection(stepRoot.querySelector('[data-parameters="input"]'));
+      available = steps.map((step, i) => i === index ? { ...step, input } : step);
+    }
+    const selection = new FormData(stepRoot.querySelector("form"));
+    const parents = output ? draft.steps.map(step => step.id) :
+      [...selection.getAll("after"), ...selection.getAll("afterAny")];
+    const inputs = visualInputs ? Object.fromEntries([...meta.querySelectorAll("[data-workflow-input]")].map(row => [
+      row.querySelector("[data-input-key]").value.trim(), row.dataset.original === "" ? {} : originalInputs[Number(row.dataset.original)][1],
+    ])) : schemaSpec?.schema?.properties;
+    const variables = [...meta.querySelectorAll('[data-parameters="variables"] > [data-parameter-rows] > [data-parameter] > label > input')].map(input => input.value);
+    const sources = mappingSources({
+      steps: available, parents, inputs, variables, loop: !output && scopes.length,
+      exclude: output ? undefined : steps[index].id,
+    });
+    const target = control.matches(".map-link") ? control.closest(".param-value") : null;
+    const field = control.closest(".mapping-field")?.querySelector("input");
+    const label = field?.closest("label").textContent || target?.closest("[data-parameter]")?.querySelector("[data-parameter-key]")?.value;
+    const destination = output ? "Saída do workflow" : steps[index].id;
+    chooseData(root, sources, destination + (label ? " › " + label : ""), escape, (path, key) => {
+      const expression = "${" + path + "}";
+      if (field) {
+        field.value = field.hasAttribute("data-condition-path") ? path : expression;
+        field.focus();
+      } else if (target) {
+        target.querySelector(":scope > label > select").value = "reference";
+        target.querySelector(":scope > [data-value-body]").innerHTML = referenceField(path, escape);
+        control.focus();
+      } else {
+        appendMappedField(control.closest("[data-collection]"), key, expression, escape);
+      }
+    });
+  }
+
   bindParameterFields(root, escape);
   stepRoot.addEventListener("input", ({ target }) => {
     if (target.matches("[data-dependency-search]")) renderDependencyChoices(target.closest("[data-dependency-list]"));
@@ -864,6 +905,11 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     if (control.matches("[data-remove-workflow-input]")) {
       control.closest("[data-workflow-input]").remove();
       meta.querySelector("[data-add-workflow-input]").focus();
+      return;
+    }
+    if (control.hasAttribute("data-map-data")) {
+      clearError();
+      try { mapData(control); } catch (reason) { fail(reason); }
       return;
     }
     const action = control.dataset.action;
