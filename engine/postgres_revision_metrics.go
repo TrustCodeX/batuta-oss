@@ -50,6 +50,7 @@ type revisionTrace struct {
 	started, requested, acquired, finished time.Time
 	reload, apply, finalize                time.Duration
 	outcome                                string
+	fallback                               bool
 }
 
 func (m *revisionMetrics) trace(tx *sql.Tx, caller, scope string) *revisionTrace {
@@ -98,6 +99,9 @@ func (r *revisionTrace) finish() {
 		r.finished = time.Now()
 		r.finalize = r.finished.Sub(start)
 		r.outcome = "rolled_back"
+		if r.fallback {
+			r.outcome = "fallback"
+		}
 		if err != nil {
 			r.outcome = "rollback_error"
 			if err == sql.ErrTxDone {

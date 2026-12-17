@@ -111,6 +111,9 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 	}
 	current := emptyState()
 	ok, err := load(ctx, tx, &current)
+	if err == nil && !ok {
+		trace.fallback = true
+	}
 	if err != nil || !ok {
 		return ok, err
 	}

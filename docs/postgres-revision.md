@@ -8,8 +8,10 @@ a data scope and the requested row lock. Handler names may change across release
 A shared claim can delay an exclusive writer. A shared transaction can also wait
 to publish its revision while another publisher commits.
 
-- `batuta_revision_transactions_total` counts attempts by outcome. Rollbacks
-  include intentional fallbacks and no-op replays. A failed commit can have an
+- `batuta_revision_transactions_total` counts attempts by outcome. When an independent
+  loader defers to a broader transaction, a successful rollback is labeled
+  `fallback`. The second attempt reports its own outcome. Earlier versions
+  grouped both fallbacks and no-op replays under `rolled_back`. A failed commit can have an
   unknown outcome. An already closed transaction may have timed out.
 - `batuta_revision_reloads_total` counts reloads after a competing revision change.
 - `batuta_revision_phase_seconds` measures the phases below. Failed snapshot preparation uses
@@ -29,8 +31,10 @@ identificam a operação no código, o conjunto de dados e a trava solicitada.
 Nomes de funções podem mudar entre versões. Uma transação compartilhada pode
 atrasar uma escrita exclusiva ou aguardar outra publicação da revisão.
 
-- `batuta_revision_transactions_total` conta tentativas por resultado. Rollbacks
-  incluem caminhos alternativos e repetições sem alterações. Uma falha no commit
+- `batuta_revision_transactions_total` conta tentativas por resultado. Quando o motor precisa
+  ampliar o escopo, a reversão bem-sucedida da tentativa independente recebe
+  `fallback`. A segunda tentativa registra o próprio resultado. Versões anteriores
+  agrupavam esses casos e repetições sem alterações em `rolled_back`. Uma falha no commit
   pode ter resultado desconhecido. O encerramento antecipado pode indicar timeout.
 - `batuta_revision_reloads_total` conta releituras após alteração concorrente da revisão.
 - `batuta_revision_phase_seconds` mede as fases abaixo. Falhas na preparação
@@ -83,3 +87,29 @@ histogram_quantile(0.95, sum by (le, operation, mode) (
   rate(batuta_revision_phase_seconds_bucket{phase="wait"}[5m])
 ))
 ```
+
+## Task writes · Escritas de tarefas
+
+Conductor logs use `conductor_log` and task updates use `conductor_update`.
+Both lock the canonical run row. Independent root workflows can advance under
+`key_share`. An update requiring other workflows first releases the shared lock,
+then reevaluates the task against the execution snapshot under `update`. This
+fallback can produce two observations for one request. The callback runs once.
+Extension registration refreshes use `extension_register` and lock the installation
+row. The first registration still requires the exclusive revision lock.
+
+PostgreSQL builds the GIN index `batuta_task_ids_v1` concurrently during startup.
+Allow time and disk space for this build before the upgraded replica becomes
+ready. This index covers historical attempts as well as current tasks.
+
+Os logs do Conductor usam o escopo `conductor_log` e as atualizações de tarefas
+usam `conductor_update`. Ambos travam a linha da execução. Workflows raiz
+independentes podem avançar com `key_share`. Se houver dependências, o motor
+libera a trava compartilhada e reavalia a tarefa no conjunto de execuções sob
+`update`. Assim, uma requisição pode gerar duas observações e executar a
+alteração uma única vez. A renovação de uma extensão usa `extension_register`
+e trava a linha da instalação. O primeiro registro ainda exige a trava exclusiva.
+
+O PostgreSQL cria o índice GIN `batuta_task_ids_v1` de forma concorrente na
+inicialização. Reserve tempo e espaço antes de colocar a réplica em serviço.
+O índice cobre as tentativas históricas e as tarefas atuais.
