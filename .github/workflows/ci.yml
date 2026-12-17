@@ -77,8 +77,20 @@ jobs:
           BATUTA_TEST_NATS_URL: nats://127.0.0.1:14225
           BATUTA_TEST_KAFKA_BROKER: 127.0.0.1:14992
         run: |
-          go -C engine test -race -count=1 ./...
+          go -C engine test -race -count=1 -covermode=atomic -coverprofile="$RUNNER_TEMP/engine.cover" ./...
           go -C engine vet ./...
+
+      - name: Summarize engine coverage
+        run: python3 .github/scripts/coverage_summary.py "$RUNNER_TEMP/engine.cover" engine "$RUNNER_TEMP/engine.json"
+
+      - name: Upload the coverage summary
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: platform-coverage-engine
+          path: ${{ runner.temp }}/engine.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Exercise JetStream outage, cross-replica leases and HTTP rollback
         run: |
