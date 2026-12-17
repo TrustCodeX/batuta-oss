@@ -40,6 +40,31 @@ async function choose(label) {
   await picker.waitFor({ state: "hidden" });
 }
 
+// dragTo sends an extra dragover before releasing. Move straight into the field
+// and release on the first event there, as happens with a fast mouse gesture.
+async function dropOnEntry(source, target) {
+  await target.scrollIntoViewIfNeeded();
+  const center = async locator => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const from = await center(source);
+  const to = await center(target);
+  const session = await page.context().newCDPSession(page);
+  const mouse = (type, point, buttons) => session.send("Input.dispatchMouseEvent", {
+    type, ...point, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1,
+  });
+  try {
+    await mouse("mouseMoved", from, 0);
+    await mouse("mousePressed", from, 1);
+    await mouse("mouseMoved", { ...from, x: from.x + 15 }, 1);
+    await mouse("mouseMoved", to, 1);
+    await mouse("mouseReleased", to, 0);
+  } finally {
+    await session.detach();
+  }
+}
+
 async function panBackground() {
   const position = () => viewport.evaluate(element => [element.scrollLeft, element.scrollTop]);
   const before = await position();
@@ -484,7 +509,10 @@ try {
   await keys.fill("total");
   await inputGroup.getByRole("button", { name: "+ Parâmetro" }).click();
   await keys.last().fill("ativo");
-  await sourceField("ativo").dragTo(inputGroup.getByLabel("Valor", {exact:true}));
+  const targetValue = inputGroup.getByLabel("Valor", { exact: true });
+  await dropOnEntry(sourceField("ativo"), targetValue);
+  assert.equal(await keys.count(), 2);
+  assert.equal(await inputGroup.locator("[data-value-type]").last().inputValue(), "reference");
   await executeNode();
   const readResult = async () => JSON.parse(await results.locator("pre").last().textContent());
   assert.deepEqual(await readResult(), { total: 42, ativo: false });
