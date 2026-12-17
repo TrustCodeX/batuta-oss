@@ -178,10 +178,8 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 	return claims, fallback, err
 }
 
-// Existing state mutations take FOR UPDATE on the revision row before reading
-// their snapshot. KEY SHARE is compatible across dispatchers but excludes
-// those mutations until the lease and run are committed. The last revision
-// UPDATE publishes the change to both new and old replicas' caches.
+// Lock before the authoritative probe. Both publication modes exclude
+// snapshot writers while allowing dispatchers to claim different runs.
 func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Claim, bool, error) {
 	tx, err := pg.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -189,7 +187,7 @@ func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Clai
 	}
 	trace := pg.revisionMetrics.trace(tx, "queue_poll", "queue")
 	defer trace.finish()
-	if _, err := trace.lock(ctx, true); err != nil {
+	if err := trace.lockRuns(ctx, pg.granular); err != nil {
 		return nil, false, err
 	}
 
@@ -212,7 +210,16 @@ func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Clai
 	if len(claims) > 0 {
 		trace.caller = "queue_claim"
 		trace.publishing()
-		if _, err := tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`); err != nil {
+		if pg.granular {
+			ids := make([]string, len(claims))
+			for i, c := range claims {
+				ids[i] = c.RunID
+			}
+			err = publishRuns(ctx, tx, ids)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`)
+		}
+		if err != nil {
 			return nil, false, err
 		}
 	}

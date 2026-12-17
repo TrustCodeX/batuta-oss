@@ -163,3 +163,51 @@ e a chave opcional de idempotência diretamente. A auditoria, a revisão e a
 projeção da fila integram a mesma transação. Repetições preservam a consulta
 e a verificação de conflito. Workflows com políticas de admissão continuam
 usando o agendador.
+
+## Granular run invalidation · Invalidação granular de execuções
+
+Every upgraded PostgreSQL engine reads the global revision and 64 transactional
+run generations in one snapshot. A global change still reloads the projection.
+When only generations change, the engine replaces the active runs in those
+partitions and preserves the others. A completion can remove a run from the
+cache even when the reader missed intermediate claims. Queue watchers compare
+the old and new projections. No notification delivery or wall clock is required
+for correctness.
+
+Set `BATUTA_GRANULAR_RUNS=true` **only after every reader and writer has been
+upgraded**. The default continues publishing global revisions. During enablement,
+upgraded replicas can use either write mode. Before downgrading any engine,
+disable granular writes everywhere and drain in-flight requests. Older engines
+cannot detect changes to run generations.
+
+In granular mode the queue claim and independent native and Conductor settlement
+paths increment the affected partitions in the same transaction as the lease,
+queue projection and run. Batch claims lock partitions in order. Metrics report
+`mode="run_shard"`. These transactions take a mutually compatible ROW EXCLUSIVE
+table lock on batuta_run_epoch before touching a run. A full snapshot writer or
+retention operation uses SHARE on that table after taking the global writer
+lock. A prepared writer rechecks the generations before applying its callback.
+Starts, audit publication, workflow-wide transitions and fallback paths still
+use the global revision. The scheme does not eliminate all contention.
+
+Cada motor PostgreSQL atualizado lê a revisão global e 64 contadores de versão
+na mesma consulta. Uma mudança global recarrega a projeção. Quando mudam
+apenas os contadores, o motor substitui as execuções ativas das partições
+alteradas e mantém as demais. A conclusão pode retirar a execução do cache
+mesmo se o leitor não viu a reserva. Os observadores de fila comparam as duas
+projeções. A consistência independe da entrega de notificações e do relógio.
+
+Ative `BATUTA_GRANULAR_RUNS=true` **depois de atualizar todos os leitores e
+escritores**. Por padrão, as escritas continuam publicando a revisão global.
+Motores atualizados podem usar modos diferentes durante a ativação. Antes de
+voltar qualquer motor à versão anterior, desative a escrita granular em todos
+e aguarde o fim das requisições em curso. Motores antigos não leem os contadores.
+
+As reservas e as conclusões independentes nativas e do Conductor incrementam
+as partições afetadas na transação da tarefa, da fila e da execução. Lotes
+travam as partições em ordem. As métricas usam `mode="run_shard"`. Essas
+escritas usam ROW EXCLUSIVE na tabela batuta_run_epoch, compatível com outras
+escritas desse tipo. Operações de retenção e de estado completo usam SHARE
+nessa tabela depois da trava global. Escritas preparadas conferem os contadores
+novamente antes de aplicar a alteração. Inícios, auditoria e transições que
+exigem outras execuções continuam usando a revisão global.

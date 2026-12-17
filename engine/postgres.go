@@ -109,6 +109,8 @@ type postgresStore struct {
 	pollSlots        chan struct{}
 	independentSlots chan struct{}
 	revision         int64
+	epochs           runEpochs
+	granular         bool
 	executionOnly    bool
 }
 
@@ -124,7 +126,7 @@ func openPostgres(connection, importPath string) (*Store, error) {
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	pg := &postgresStore{
 		revisionMetrics: newRevisionMetrics(),
-		db:              db, revision: -1,
+		db:              db, revision: -1, granular: os.Getenv("BATUTA_GRANULAR_RUNS") == "true",
 		pollSlots:        make(chan struct{}, postgresPoolSize/2),
 		independentSlots: make(chan struct{}, postgresPoolSize/4),
 	}
@@ -150,7 +152,7 @@ func (s *Store) initializePostgres(importPath string) error {
 	if _, err = tx.ExecContext(ctx, postgresDDL+historyFunctions); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL+activeDDL); err != nil {
+	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL+activeDDL+runEpochDDL); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -214,46 +216,26 @@ func (s *Store) refreshProjection(kind projectionKind) error {
 	executionOnly := kind == executionProjection
 	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
 	defer cancel()
-	var revision int64
-	var raw sql.NullString
 	aggregate := aggregateActiveState
 	if executionOnly {
 		aggregate = aggregateExecutionState
 	}
-	// Presence changes independently. Use the same MVCC snapshot for both
-	// projections and fetch just workers on an otherwise valid cache hit.
-	hit := "NULL"
-	if kind == presenceProjection {
-		hit = `(SELECT coalesce(jsonb_object_agg(record_key,payload),'{}'::jsonb)::text FROM batuta_record WHERE bucket='workers')`
-	}
-	query := `SELECT revision, CASE WHEN revision = $1 THEN ` + hit + ` ELSE ` + aggregate + ` END FROM batuta_revision WHERE id=1`
 	cached := s.pg.revision
 	if s.pg.executionOnly && !executionOnly {
 		cached = -1
 	}
-	if err := s.pg.db.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
-		return err
-	}
-	if revision == cached {
-		if kind == presenceProjection {
-			var workers map[string]Worker
-			if err := json.Unmarshal([]byte(raw.String), &workers); err != nil {
-				return err
-			}
-			s.state.Workers = workers
-		}
-		return nil
-	}
-	state, err := decodeState([]byte(raw.String))
+	v, state, err := s.projectionSnapshot(ctx, s.pg.db, aggregate, cached, kind == presenceProjection)
 	if err != nil {
 		return err
 	}
-	previous := s.state
-	if revision != s.pg.revision {
+	if v.revision != s.pg.revision || v.epochs != s.pg.epochs {
 		s.notifyWatchers()
-		s.notifyQueues(previous, state)
+		s.notifyQueues(s.state, state)
 	}
-	s.pg.revision, s.state, s.pg.executionOnly = revision, state, executionOnly
+	if v.revision != cached {
+		s.pg.executionOnly = executionOnly
+	}
+	s.pg.revision, s.pg.epochs, s.state = v.revision, v.epochs, state
 	return nil
 }
 
@@ -290,27 +272,17 @@ func (s *Store) postgresSnapshot() (State, error) {
 // Read the data and revision from one MVCC snapshot. Prepare an isolated
 // copy before excluding dispatchers. Never retry a mutation callback: it may
 // produce a response, write an export, or consume an external resource.
-func (s *Store) preparePostgresChange(ctx context.Context, tx *sql.Tx, aggregate string, cached int64) (int64, []byte, State, error) {
-	var revision int64
-	var raw []byte
-	query := "SELECT revision, CASE WHEN revision=$1 THEN NULL ELSE " + aggregate + " END FROM batuta_revision WHERE id=1"
-	if err := tx.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
-		return 0, nil, State{}, err
-	}
-	current := s.state
-	if revision != cached {
-		var err error
-		current, err = decodeState(raw)
-		if err != nil {
-			return 0, nil, State{}, err
-		}
+func (s *Store) preparePostgresChange(ctx context.Context, tx *sql.Tx, aggregate string, cached int64) (projectionVersion, []byte, State, error) {
+	v, current, err := s.projectionSnapshot(ctx, tx, aggregate, cached, false)
+	if err != nil {
+		return v, nil, State{}, err
 	}
 	before, err := json.Marshal(current)
 	if err != nil {
-		return 0, nil, State{}, err
+		return v, nil, State{}, err
 	}
 	next, err := decodeState(before)
-	return revision, before, next, err
+	return v, before, next, err
 }
 
 func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, aggregate string, fn func(context.Context, *sql.Tx, *State) error) error {
@@ -343,7 +315,16 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 	if err != nil {
 		return err
 	}
-	if observed != revision {
+	// The statement acquiring the fence can have an older MVCC snapshot.
+	var vector []byte
+	if err = tx.QueryRowContext(ctx, "SELECT array_to_json("+epochVector+")::text").Scan(&vector); err != nil {
+		return err
+	}
+	epochs, err := parseEpochs(vector)
+	if err != nil {
+		return err
+	}
+	if observed.revision != revision || observed.epochs != epochs {
 		// A peer committed during preparation. Reload under the fence once to
 		// guarantee progress even if the revision is changing continuously.
 		reload := time.Now()
@@ -387,11 +368,11 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 		return err
 	}
 	cached := activeState(next)
-	if revision != previousRevision {
+	if revision != previousRevision || epochs != s.pg.epochs {
 		s.notifyWatchers()
 		s.notifyQueues(previous, cached)
 	}
-	s.state, s.pg.revision, s.pg.executionOnly = cached, revision, executionOnly
+	s.state, s.pg.revision, s.pg.executionOnly, s.pg.epochs = cached, revision, executionOnly, epochs
 	return nil
 }
 

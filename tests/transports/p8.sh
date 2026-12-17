@@ -8,6 +8,7 @@ test -x "$out/candidate"
 mode=${2:-p8}
 case "$mode" in
   p8) ;;
+  p10) export P10_SUSTAINED=1; mode=p9; test -x "$out/p9workers" ;;
   p9) test -x "$out/p9workers" ;;
   *) exit 2 ;;
 esac
@@ -42,6 +43,7 @@ BATUTA_ADMIN_TOKEN=$(openssl rand -hex 32)
 BATUTA_WORKER_TOKEN=$(openssl rand -hex 32)
 GOMEMLIMIT=340MiB
 BATUTA_ADDR=:8080
+BATUTA_GRANULAR_RUNS=${P10_SUSTAINED:+true}
 VARS
 start pg pg -m 4g --env-file pg.env postgres:17-alpine
 if [[ "$mode" == p9 ]]; then

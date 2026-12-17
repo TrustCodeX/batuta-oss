@@ -22,6 +22,7 @@ func revisionScrape(t *testing.T, s *Store) string {
 }
 
 func TestPostgresRevisionMetrics(t *testing.T) {
+	t.Setenv("BATUTA_GRANULAR_RUNS", "false")
 	_, dsn := notificationDB(t)
 	s, err := openPostgres(dsn, "")
 	if err != nil {
@@ -133,6 +134,7 @@ func TestPostgresRevisionAbortBeforeLock(t *testing.T) {
 }
 
 func TestPostgresRevisionFallback(t *testing.T) {
+	t.Setenv("BATUTA_GRANULAR_RUNS", "false")
 	_, dsn := notificationDB(t)
 	s, err := openPostgres(dsn, "")
 	if err != nil {

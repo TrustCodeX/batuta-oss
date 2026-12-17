@@ -4,6 +4,7 @@ import asyncio
 import collections
 import json
 import os
+import re
 import time
 import uuid
 
@@ -14,7 +15,12 @@ from nats.js.api import ConsumerConfig, RetentionPolicy
 
 # A shorter independent burst permits every scheduled start to own a socket.
 burst = os.getenv("P9_BURST") == "1"
-window = 4 if burst else 10
+sustained = os.getenv("P10_SUSTAINED") == "1"
+window = (
+    int(os.environ.get("P10_SECONDS") or 900) if sustained else (4 if burst else 10)
+)
+max_pending = 4096
+
 now = time.monotonic
 hosts = ["js1", "js2", "js3"]
 urls = ["http://a:8080/api/", "http://b:8080/api/"]
@@ -59,7 +65,9 @@ async def observe(p):
         elif event == "online":
             online[value] = now()
         else:
-            errors[" ".join([value, *rest])] += 1
+            errors[
+                re.sub(r"/tasks/[^/]+/", "/tasks/{id}/", " ".join([value, *rest]))
+            ] += 1
 
 
 async def inspect_cluster(js, old=None):
@@ -90,22 +98,24 @@ async def connect(names):
     )
 
 
-def snapshot(prefix):
+def snapshot(prefix, since, cutoff):
     with psycopg2.connect(os.environ["BATUTA_DATABASE_URL"]) as db, db.cursor() as cur:
         cur.execute(
             """SELECT record_key,payload#>>'{input,id}',payload->>'status',
-        extract(epoch from ((payload->>'updatedAt')::timestamptz-run_created_at))*1000
-        FROM batuta_record WHERE bucket='runs' AND run_created_at>now()-interval '1 day'
+        extract(epoch from ((payload->>'updatedAt')::timestamptz-run_created_at))*1000,
+        (payload->>'updatedAt')::timestamptz<=to_timestamp(%s)
+        FROM batuta_record WHERE bucket='runs' AND run_created_at>to_timestamp(%s)
         AND payload#>>'{input,id}' LIKE %s""",
-            (prefix + "%",),
+            (cutoff, since - 2, prefix + "%"),
         )
         rows = cur.fetchall()
         cur.execute("select count(*) from batuta_worker_queue")
         return rows, cur.fetchone()[0]
 
 
-async def trial(client, js, rate, proc):
-    prefix = flow + "-" + str(rate) + "-"
+async def trial(client, js, rate, proc, failure=True):
+    prefix = flow + "-" + str(rate) + ("-loss-" if failure else "-steady-")
+    claims.clear()
     count = rate * window
     receipts = {}
     retries = collections.Counter()
@@ -119,10 +129,17 @@ async def trial(client, js, rate, proc):
     old, consumer = await inspect_cluster(js)
     watcher = await connect([h for h in hosts if h != old])
     watch = watcher.jetstream(timeout=0.5)
-    stats = {}
+    stats = {"failure": failure}
 
     async def fail():
-        await asyncio.sleep(max(0, t + (1 if burst else 3) - now()))
+        if not failure:
+            await watcher.close()
+            return
+        when = window / 2 if sustained else (1 if burst else 3)
+        await asyncio.sleep(max(0, t + when - now()))
+        current, _ = await inspect_cluster(js)
+        if current != old:
+            raise RuntimeError("leader changed before injection")
         start = now()
         stats["fault_at_s"] = round(start - t, 3)
         await command("kill", old)
@@ -170,40 +187,83 @@ async def trial(client, js, rate, proc):
             await asyncio.sleep(0.05 * 2**k)
         retries["exhausted"] += 1
 
+    since = time.time()
     t = now()
     fault = asyncio.create_task(fail())
-    jobs = []
+    jobs = set()
+    submitted = 0
+    next_log = 30
+    log(begin=since, rate=rate, failure=failure, seconds=window)
     for i in range(count):
-        await asyncio.sleep(max(0, t + i / rate - now()))
-        jobs.append(asyncio.create_task(submit(i)))
+        delay = t + i / rate - now()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        if sustained and now() >= t + window:
+            break
+        if sustained and now() - t >= next_log:
+            log(
+                elapsed=round(now() - t, 1),
+                target=i,
+                submitted=submitted,
+                accepted=len(receipts),
+                claims=len(claims),
+                errors=errors - previous,
+            )
+            if proc.returncode is not None:
+                raise RuntimeError("SDK exited")
+            next_log += 30
+        if len(jobs) >= 512 and i % 64 == 0:
+            finished = {j for j in jobs if j.done()}
+            for job in finished:
+                job.result()
+            jobs -= finished
+        if sustained and (
+            submitted - len(claims) >= max_pending or len(jobs) >= max_pending
+        ):
+            continue
+        submitted += 1
+        jobs.add(asyncio.create_task(submit(i)))
+    if sustained:
+        await asyncio.sleep(max(0, t + window - now()))
     await asyncio.gather(*jobs)
     await fault
     log(rate=rate, accepted=len(receipts), **stats)
-    deadline = now() + 150
+    deadline = now() + 180
+    if sustained:
+        while len(claims) < len(receipts) and now() < deadline:
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(1)
     while True:
         if proc.returncode is not None:
             raise RuntimeError("SDK process exited")
-        rows, pending = await asyncio.to_thread(snapshot, prefix)
+        rows, pending = await asyncio.to_thread(snapshot, prefix, since, since + window)
         if (
             not pending
             and len(rows) >= len(receipts)
-            and all(r[2] == "COMPLETED" for r in rows)
+            and all(
+                r[2] in ("COMPLETED", "TIMED_OUT", "FAILED", "CANCELED", "SKIPPED")
+                for r in rows
+            )
         ):
             break
         if now() > deadline:
             break
         await asyncio.sleep(0.5)
     await asyncio.sleep(0.1)
-    durations = sorted(float(d) for _, _, s, d in rows if s == "COMPLETED")
-    found = {(i, k) for i, k, s, _ in rows if s == "COMPLETED"}
+    durations = sorted(float(d) for _, _, s, d, _ in rows if s == "COMPLETED")
+    found = {(i, k) for i, k, s, _, _ in rows if s == "COMPLETED"}
     expected = {(v, k) for k, v in receipts.items()}
     handler_calls = sum(v for k, v in claims.items() if k.startswith(prefix))
     stats.update(
         window_s=window,
         requested=rate,
         scheduled=count,
+        submitted=submitted,
+        not_submitted=count - submitted,
+        completed_in_window=sum(r[2] == "COMPLETED" and r[4] for r in rows),
         wire_in_window=sum(x <= t + window for x in wire.values()),
-        scheduled_per_sec=round(count / (sent[-1] - t), 1),
+        scheduled_per_sec=round(submitted / (sent[-1] - t), 1) if sent else 0,
+        submitted_per_sec=round(submitted / window, 1),
         accepted_in_window=sum(x <= t + window for x in accepted),
         accepted_total=len(receipts),
         accepted_s=round(max(accepted, default=t) - t, 2),
@@ -211,6 +271,7 @@ async def trial(client, js, rate, proc):
         worker_errors=errors - previous,
         workers_used=len(active),
         completed=len(durations),
+        outcomes=collections.Counter(r[2] for r in rows),
         pending=pending,
         missing=len(expected - found),
         unexpected=len(found - expected),
@@ -227,14 +288,15 @@ async def trial(client, js, rate, proc):
         len(found)
         == len(rows)
         == len(expected)
-        == count
+        == submitted
         == handler_calls
         == stats["distinct_claims"]
         and found == expected
         and not pending
         and offline == set(online)
-        and len(wire) == count
-        and len(offline) > 0
+        and len(wire) == submitted
+        and (not sustained or stats["wire_in_window"] == count)
+        and (not failure or len(offline) > 0)
     )
 
 
@@ -303,8 +365,9 @@ async def main():
             log(flow=flow, waiting=info.num_waiting)
             assert info.num_waiting == 1000
             results = []
-            for rate in (1000,) if burst else (300, 500, 1000):
-                results.append(await trial(client, js, rate, proc))
+            for rate in (1000,) if burst and not sustained else (300, 500, 1000):
+                for failure in (False, True) if sustained else (True,):
+                    results.append(await trial(client, js, rate, proc, failure))
             if not all(results):
                 raise RuntimeError(results)
         finally:

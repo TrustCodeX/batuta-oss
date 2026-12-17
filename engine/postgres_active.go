@@ -83,9 +83,8 @@ func independent(d Definition) bool {
 	return true
 }
 
-// KEY SHARE excludes full-state writers but permits concurrent independent
-// runs and claims. Always lock the canonical run before changing a lease.
-// Publish via revision increment, never install a partial state in the cache.
+// Lock the canonical run before changing a lease. Publish the affected
+// generations or global revision without installing a partial cache.
 func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.Tx, *State) (bool, error), fn func(*State) error) (bool, error) {
 	if s.pg == nil {
 		return false, nil
@@ -106,7 +105,8 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 	}
 	trace := s.pg.revisionMetrics.trace(tx, revisionCaller(fn), scope)
 	defer trace.finish()
-	if _, err = trace.lock(ctx, true); err != nil {
+	granular := s.pg.granular && (scope == "settle" || scope == "conductor_update")
+	if err = trace.lockRuns(ctx, granular); err != nil {
 		return true, err
 	}
 	current := emptyState()
@@ -122,7 +122,16 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 		return true, err
 	}
 	trace.publishing()
-	if len(audit) > 0 {
+	if granular {
+		if len(audit) != 0 || len(next.Runs) != 1 {
+			return true, errors.New("unexpected non-local worker mutation")
+		}
+		for id := range next.Runs {
+			if err = publishRuns(ctx, tx, []string{id}); err != nil {
+				return true, err
+			}
+		}
+	} else if len(audit) > 0 {
 		data, err := json.Marshal(audit)
 		if err != nil {
 			return true, err
@@ -250,12 +259,19 @@ func (s *Store) settleIndependent(id string, caller workerAuthorization, fn func
    WHERE a.task_ids @> ARRAY[$1::text] FOR UPDATE OF r`, id, caller.ID)
 		run, err := loadTaskRun(row, state, caller)
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			// A completion retry may arrive after its attempt left the live index.
+			// Look up the exact attempt to validate the credential, lease and receipt.
+			// Do not load the entire history on a lost acknowledgement.
+			row = tx.QueryRowContext(ctx, taskAndCredential+byTask+" FOR UPDATE", id, caller.ID)
+			run, err = loadTaskRun(row, state, caller)
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, problem(404, "tarefa não encontrada")
+			}
 		}
 		if err != nil {
 			return true, err
 		}
-		if run.Parent != "" || !independent(run.Definition) {
+		if !final(run.Status) && (run.Parent != "" || !independent(run.Definition)) {
 			return false, nil
 		}
 		return true, nil

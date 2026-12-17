@@ -243,3 +243,22 @@ quorum loss and loss of broker storage.
 - The run fails on missing or unexpected IDs, duplicate handler calls, pending
   work, or disconnected clients failing to rejoin. Starts reuse their idempotency
   keys. The synthetic handler sleeps for 5 ms without external effects.
+
+### Sustained granular writes
+
+Use the same ARM64 engine and Go workers as the three-replica test. Build the
+candidate from this checkout. Run `bash tests/transports/p8.sh "$out" p10`.
+Both engines enable `BATUTA_GRANULAR_RUNS=true`. The generator runs paired
+900-second windows in ascending order at 300, 500 and 1,000 scheduled starts/s.
+The second window at each rate kills the current stream leader halfway through.
+For a short smoke test set `P10_SECONDS=30`. The full experiment takes over
+90 minutes including seeding, draining and checking the database.
+
+The producer allows up to 4,096 starts awaiting claims or HTTP responses.
+It skips scheduled arrivals when that bound is reached and reports them as
+`not_submitted`. Those arrivals never become Batuta runs. Compare
+`wire_in_window`, `accepted_in_window`, `completed_in_window` and final
+`completed` separately. The last includes drain time. The database check
+matches every submitted identifier and returned run ID, compares handler
+counts and checks queue depth. The same database retains history across
+windows. No data or traffic goes to a production broker.
