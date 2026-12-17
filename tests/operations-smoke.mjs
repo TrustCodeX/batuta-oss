@@ -121,7 +121,7 @@ try {
   await issuedWorker.getByRole("button", { name: "Fechar" }).click();
   const credentialRow = page.getByRole("row").filter({ hasText: name });
   await credentialRow.getByRole("button", { name: "Revogar" }).click();
-  await page.getByRole("button", { name: "Confirmar revogação" }).click();
+  await page.getByRole("button", { name: "Revogar credencial" }).click();
   await credentialRow.getByRole("cell", { name: "Revogada" }).waitFor();
 
   await page.getByRole("link", { name: "Auditoria", exact: true }).click();

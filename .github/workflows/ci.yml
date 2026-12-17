@@ -154,6 +154,7 @@ jobs:
           node tests/visual-workflow-smoke.mjs
           node tests/extensions-smoke.mjs
           BATUTA_SMOKE_ARCHIVE=true BATUTA_SMOKE_QUEUE_PAUSE=true BATUTA_SMOKE_REPLAY=true node tests/recovery-smoke.mjs
+          node tests/restart-smoke.mjs
           BATUTA_SMOKE_ARCHIVE=true node tests/conductor-smoke.mjs
           node tests/responsive-smoke.mjs
           node tests/retention-smoke.mjs

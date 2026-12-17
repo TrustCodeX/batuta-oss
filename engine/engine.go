@@ -476,12 +476,7 @@ func (s *State) action(r *Run, action string, now time.Time) (*Run, error) {
 		s.finish(r, "CANCELED", now)
 		return r, nil
 	case "restart":
-		if !final(r.Status) || (r.Definition.Restartable != nil && !*r.Definition.Restartable) {
-			break
-		}
-		restarted := s.start(r.Definition, r.Input, r.Correlation, "", r.ID, now)
-		s.advance(restarted, now)
-		return restarted, nil
+		return s.restart(r, restartRequest{}, now)
 	case "retry":
 		if r.Status != "FAILED" && r.Status != "TIMED_OUT" {
 			break

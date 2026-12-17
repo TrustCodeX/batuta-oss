@@ -86,6 +86,10 @@ Tempos e leases usam o relógio. Pausar impede novos despachos, mas tarefas em e
 
 O grafo de execução mostra estados, dependências, progresso e a última tentativa. A linha de duração mostra o tempo na fila e em andamento de cada tentativa. O botão **Expandir diagrama** amplia a área no editor e durante a execução. Use **Esc** para voltar. É possível ajustar o zoom e localizar uma etapa ativa. Abra **Logs dos workers** na execução para acompanhar mensagens em tempo real, com etapa, número da tentativa e worker. Clique na tentativa no log para abrir seus detalhes. Em loops e subworkflows, abra a execução filha para consultar os logs dela. Para buscar uma etapa pelo nome, use a lista paginada em **Tentativas e logs**. O console oferece editor visual, importação e exportação JSON, simulação, pesquisa por estado e data, operações em lote, cron com fuso IANA, políticas de filas, registro de JSON Schemas, gatilhos e webhooks. Schemas referenciados por nome são fixados na versão disponível na publicação. No modo cron com recuperação de disparos atrasados, o motor processa até 32 disparos por passada.
 
+### Reiniciar uma execução
+
+Em **Execuções**, abra a execução e use **Reiniciar**. Mantenha os parâmetros ou edite a entrada JSON, a correlação, a prioridade e os domínios por fila. Se a execução estiver ativa, **Cancelar e reiniciar** só a cancela depois de validar os parâmetros. A nova execução começa pela primeira etapa da mesma versão e mantém um link para a anterior. [Veja quando reiniciar e como usar a API](docs/restart.md).
+
 ### Concorrência de execuções
 
 Na página da definição, **Concorrência de execuções** permite limitar disparos independentes do mesmo workflow. O limite vale para todas as versões. Ao atingir o limite, os novos disparos ficam em **Na fila** e entram por ordem de chegada ao liberar vaga. Execuções pausadas ocupam uma vaga. A vaga de uma execução inclui as subexecuções iniciadas por ela. O timeout do workflow começa quando ele sai da fila. O valor zero libera os disparos.
@@ -209,6 +213,7 @@ A aplicação oferece [OpenAPI](engine/openapi.json), também disponível autent
 | `PUT /api/workflows/{nome}/{versao}` | Publica uma definição Batuta. |
 | `POST /api/workflows/{nome}/{versao}/start` | Inicia execução com entrada, correlação, prioridade e mapa de domínios. |
 | `GET /api/runs/{id}` | Retorna execução, tentativas, logs e resultados. |
+| `POST /api/runs/{id}/restart` | [Reinicia a execução](docs/restart.md) na mesma versão, com os parâmetros originais ou editados. |
 | `GET /api/runs/{id}/graph` | Retorna nós, arestas, estados atuais, contagens e subexecuções. |
 | `GET /api/runs/{id}/relations` | Localiza execuções filhas, ancestrais e reexecuções, com etapa e tentativa de origem. |
 | `GET /api/runs/{id}/changes?after=…&wait=10` | Aguarda mudança. Reuse `updatedAt` da última resposta. Retorna `204` se nada mudar até o prazo. |

@@ -1,11 +1,97 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
 	"time"
 )
+
+// Omitted fields inherit the original values. Empty objects, zero and an empty
+// correlation are explicit replacements and must survive replay fingerprinting.
+type restartRequest struct {
+	CancelCurrent bool              `json:"cancelCurrent"`
+	Input         Object            `json:"input"`
+	Correlation   *string           `json:"correlationId"`
+	Priority      *int              `json:"priority"`
+	Domains       map[string]string `json:"taskToDomain"`
+}
+
+// Reject explicit nulls before canceling. Decoding directly into Go fields
+// would silently treat them as omitted parameters or empty domain names.
+func decodeRestart(w http.ResponseWriter, r *http.Request) (*restartRequest, error) {
+	var fields map[string]json.RawMessage
+	if err := decode(w, r, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return nil, problem(400, "envie um objeto com os parâmetros de reinício")
+	}
+	if len(fields) == 0 {
+		return nil, nil // Same replay receipt as a bodyless restart.
+	}
+	var request restartRequest
+	var domains map[string]*string
+	values := map[string]any{
+		"input": &request.Input, "correlationId": &request.Correlation, "priority": &request.Priority,
+		"taskToDomain": &domains, "cancelCurrent": &request.CancelCurrent,
+	}
+	for field, raw := range fields {
+		dest := values[field]
+		if dest == nil || string(raw) == "null" || json.Unmarshal(raw, dest) != nil {
+			return nil, problem(400, "parâmetro de reinício inválido: "+field)
+		}
+	}
+	if domains != nil {
+		request.Domains = make(map[string]string, len(domains))
+		for queue, domain := range domains {
+			if domain == nil {
+				return nil, problem(400, "domínio inválido")
+			}
+			request.Domains[queue] = *domain
+		}
+	}
+	return &request, nil
+}
+
+func (s *State) restart(previous *Run, request restartRequest, now time.Time) (*Run, error) {
+	if previous.Definition.Restartable != nil && !*previous.Definition.Restartable {
+		return nil, problem(409, "a definição não permite reiniciar a execução")
+	}
+	if request.CancelCurrent && final(previous.Status) {
+		return nil, problem(409, "a execução já foi encerrada. Atualize a página antes de reiniciar")
+	}
+	if !request.CancelCurrent && !final(previous.Status) {
+		return nil, problem(409, "para reiniciar, confirme o cancelamento da execução atual")
+	}
+	params := startRequest{Input: previous.Input, Correlation: previous.Correlation, Priority: previous.Priority, Domains: previous.Domains}
+	if request.Input != nil {
+		params.Input = request.Input
+	}
+	if request.Correlation != nil {
+		params.Correlation = *request.Correlation
+	}
+	if request.Priority != nil {
+		params.Priority = *request.Priority
+	}
+	if request.Domains != nil {
+		params.Domains = request.Domains
+	}
+	if err := params.validate(); err != nil {
+		return nil, err
+	}
+	if err := schemaViolation(previous.Definition.InputSchema, params.Input); err != nil {
+		return nil, problem(400, err.Error())
+	}
+	if request.CancelCurrent {
+		s.finish(previous, "CANCELED", now)
+	}
+	next := s.start(previous.Definition, params.Input, params.Correlation, "", previous.ID, now)
+	next.Priority, next.Domains = params.Priority, params.Domains
+	s.advance(next, now)
+	return next, nil
+}
 
 type rerunRequest struct {
 	WorkflowID  string `json:"reRunFromWorkflowId,omitempty"`

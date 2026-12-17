@@ -61,6 +61,8 @@ const empty = (title, description = "") => '<div class="empty"><strong>' + title
 
 const isAdmin = () => session?.role === "admin";
 const authHeaders = () => token ? { Authorization: "Bearer " + token } : {};
+const replayHeaders = () => ({ "Idempotency-Key": crypto.randomUUID?.() ||
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("") });
 
 async function api(path, method = "GET", data, options = {}) {
   const headers = { ...authHeaders(), ...options.headers };
@@ -86,21 +88,23 @@ async function downloadDeletionExport(name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function confirmDeletion(title, body, path, method, input, after) {
+function confirmDeletion(options, path, method, input, after) {
   let archive;
-  modal(title, body + '<label class="check"><input type="checkbox" name="download"> Baixar exportação</label>',
-    title, async data => {
-      const result = await api(path, method, input);
-      archive = data.has("download") ? result.archive : null;
-    }, async () => {
-      try {
-        if (archive) await downloadDeletionExport(archive);
-        announce("Exportação criada e remoção concluída.");
-      } catch (error) {
-        announce(error.message);
-      }
-      await after();
-    });
+  confirmation({
+    ...options, danger: true,
+    fields: (options.fields || "") + '<label class="check"><input type="checkbox" name="download"> Baixar exportação</label>',
+  }, async data => {
+    const result = await api(path, method, input);
+    archive = data.has("download") ? result.archive : null;
+  }, async () => {
+    try {
+      if (archive) await downloadDeletionExport(archive);
+      announce("Exportação criada e remoção concluída.");
+    } catch (error) {
+      announce(error.message);
+    }
+    await after();
+  });
 }
 
 function announce(message) {
@@ -274,26 +278,59 @@ function action(root, name, fn) {
 function modal(title, fields, label, submit, after) {
   dialog.innerHTML = '<header class="panel-head"><h2 id="modal-title">' + title + '</h2><button class="button" type="button" data-close>Fechar</button></header>' +
     '<form class="stack">' + fields + '<p class="form-error" role="alert" hidden></p><div class="row"><button type="submit" class="button primary">' + label + '</button></div></form>';
-  dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+  return showForm(submit, after);
+}
+
+function confirmation({ title, target, detail, description, fields = "", confirm, dismiss = "Voltar", danger = false }, submit, after) {
+  dialog.innerHTML = '<form class="confirmation stack"><h2 id="modal-title">' + escape(title) + '</h2>' +
+    '<div id="confirmation-target" class="confirmation-target"><strong>' + escape(target) + '</strong>' +
+    (detail ? '<code>' + escape(detail) + '</code>' : "") + '</div>' +
+    '<p id="confirmation-description" aria-live="polite">' + escape(description) + '</p>' + fields +
+    '<p class="form-error" role="alert" hidden></p><footer class="row">' +
+    '<button type="button" class="button" data-close autofocus>' + escape(dismiss) + '</button>' +
+    '<button type="submit" class="button ' + (danger ? "destructive" : "primary") + '">' + escape(confirm) + '</button></footer></form>';
+  dialog.setAttribute("aria-describedby", "confirmation-target confirmation-description");
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) dialog.replaceChildren();
+    if (!dialog.open || !dialog.querySelector(".confirmation")) dialog.removeAttribute("aria-describedby");
+  }, { once: true });
+  return showForm(submit, after);
+}
+
+function showForm(submit, after) {
   const form = dialog.querySelector("form");
+  const close = dialog.querySelector("[data-close]");
+  close.addEventListener("click", () => dialog.close());
+  const button = form.querySelector('button[type="submit"]');
+  if (form.classList.contains("confirmation")) {
+    form.addEventListener("keydown", event => {
+      if (event.key === "Enter" && event.target.matches("input")) event.preventDefault();
+    });
+  }
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const button = form.querySelector('button[type="submit"]');
+    if (button.disabled) return;
     const message = form.querySelector(".form-error");
-    button.disabled = true;
+    close.disabled = button.disabled = true;
+    const pending = event => event.preventDefault();
+    dialog.addEventListener("cancel", pending);
     message.hidden = true;
     try {
       await submit(new FormData(form));
-      dialog.close();
-      if (after) await after();
     } catch (error) {
       message.hidden = false;
       message.textContent = error.message;
+      message.scrollIntoView({ block: "nearest" });
+      return;
     } finally {
-      button.disabled = false;
+      dialog.removeEventListener("cancel", pending);
+      close.disabled = button.disabled = false;
     }
+    dialog.close();
+    try { await after?.(); } catch (error) { announce(error.message); }
   });
   dialog.showModal();
+  dialog.scrollTop = 0;
   return form;
 }
 
@@ -310,6 +347,20 @@ function parseJSON(data, field) {
   try { value = JSON.parse(data.get(field)); } catch { throw new Error("Confira a sintaxe do JSON."); }
   if (!value || Array.isArray(value) || typeof value !== "object") throw new Error("O JSON precisa ser um objeto.");
   return value;
+}
+
+function startFields(run = {}) {
+  return inputField("correlation", "ID de correlação (opcional)", run.correlationId, 'maxlength="200"') +
+    jsonField("input", "Entrada JSON", run.input, run.id ? 5 : 8) + '<details><summary>Opções de despacho</summary><div class="stack builder-details">' +
+    inputField("priority", "Prioridade", run.priority ?? 0, 'type="number" min="-99" max="99"') +
+    jsonField("domains", "Domínios por fila", run.taskToDomain, 3) + '</div></details>';
+}
+
+function startParameters(data) {
+  return {
+    input: parseJSON(data, "input"), correlationId: data.get("correlation"),
+    priority: Number(data.get("priority")), taskToDomain: parseJSON(data, "domains"),
+  };
 }
 
 function importDefinition() {
@@ -773,23 +824,20 @@ async function workflow(root, name, version) {
         });
       }, () => displayJSON("Resultado da simulação · " + (statuses[output.run.status] || output.run.status), output));
   });
-  action(root, "archive", () => modal("Arquivar versão", "<p>Execuções existentes preservam a definição publicada.</p>", "Arquivar",
-    () => api(workflowPath(d, "/archive"), "POST"), route));
-  action(root, "delete-definition", () => confirmDeletion("Excluir versão",
-    "<p>A versão arquivada será exportada e removida. As execuções existentes conservam a própria definição.</p>",
-    workflowPath(d), "DELETE", undefined, () => { location.hash = "#/workflows"; }));
+  const target = d.name + " · v" + d.version;
+  action(root, "archive", () => confirmation({
+    title: "Arquivar esta versão?", target, dismiss: "Manter ativa", confirm: "Arquivar versão", danger: true,
+    description: "Esta versão ficará indisponível para novas execuções. As existentes manterão a definição publicada.",
+  }, () => api(workflowPath(d, "/archive"), "POST"), route));
+  action(root, "delete-definition", () => confirmDeletion({
+    title: "Excluir versão arquivada?", target, dismiss: "Manter versão", confirm: "Excluir versão",
+    description: "A versão será exportada e removida. O número da versão continuará reservado e as execuções manterão a própria definição.",
+  }, workflowPath(d), "DELETE", undefined, () => { location.hash = "#/workflows"; }));
   action(root, "start", () => {
     let result;
-    modal("Iniciar execução", inputField("correlation", "ID de correlação (opcional)", "", 'maxlength="200"') +
-      jsonField("input", "Entrada JSON", {}) + '<details><summary>Opções de despacho</summary><div class="split builder-details">' +
-      inputField("priority", "Prioridade", 0, 'type="number" min="-99" max="99"') +
-      jsonField("domains", "Domínios por fila", {}, 3) + '</div></details>',
-      "Iniciar", async data => {
-        result = await api(workflowPath(d, "/start"), "POST", {
-          input: parseJSON(data, "input"), correlationId: data.get("correlation"),
-          priority: Number(data.get("priority")), taskToDomain: parseJSON(data, "domains"),
-        });
-      }, () => location.hash = runLink(result.id));
+    modal("Iniciar execução", startFields(), "Iniciar", async data => {
+      result = await api(workflowPath(d, "/start"), "POST", startParameters(data));
+    }, () => location.hash = runLink(result.id));
   });
 }
 
@@ -936,18 +984,15 @@ async function runs(root, workflowName) {
       action(results, "delete-runs", () => {
         const ids = selectedIDs();
         if (!ids.length) return;
-        confirmDeletion("Excluir execuções", "<p>Exportar e excluir " + ids.length + " execuções selecionadas?</p>",
-          "/api/runs/delete", "POST", { ids }, () => refresh());
+        confirmDeletion({
+          title: "Excluir execuções selecionadas?", ...selectionTarget(found.items, ids), confirm: "Excluir execuções",
+          description: "As execuções e suas tentativas serão exportadas e removidas do histórico.",
+        }, "/api/runs/delete", "POST", { ids }, () => refresh());
       });
       action(results, "bulk", () => {
         const ids = selectedIDs();
         if (!ids.length) return;
-        let outcome;
-        modal("Ações em lote", '<p>' + ids.length + ' execuções selecionadas</p><label>Ação<select name="action">' +
-          '<option value="pause">Pausar</option><option value="resume">Retomar</option><option value="retry">Repetir falhas</option>' +
-          '<option value="restart">Reiniciar</option><option value="cancel">Cancelar</option></select></label>',
-          "Executar", async data => { outcome = await api("/api/runs/bulk", "POST", { ids, action: data.get("action") }); },
-          async () => { await refresh(offset); displayJSON("Resultado das ações", outcome); });
+        confirmBulkAction(found.items, ids, () => refresh(offset));
       });
     } catch (error) {
       results.textContent = error.message;
@@ -955,6 +1000,49 @@ async function runs(root, workflowName) {
   }
   form.addEventListener("submit", event => { event.preventDefault(); refresh(); });
   await refresh();
+}
+
+function selectionTarget(items, ids) {
+  const selected = items.filter(item => ids.includes(item.id));
+  if (ids.length === 1) return { target: selected[0].name + " · v" + selected[0].version, detail: ids[0], fields: "" };
+  const names = [...new Set(selected.map(item => item.name))];
+  return {
+    target: ids.length + " execuções selecionadas", detail: names.length === 1 ? names[0] : names.length + " workflows",
+    fields: '<details><summary>Ver execuções selecionadas</summary><ul class="confirmation-selection">' +
+      selected.map(item => '<li>' + escape(item.name) + " · v" + item.version + '<br><code>' + escape(item.id) + '</code></li>').join("") +
+      '</ul></details>',
+  };
+}
+
+function confirmBulkAction(items, ids, refresh) {
+  const choices = {
+    pause: ["Pausar execuções", "O avanço das execuções em andamento será suspenso."],
+    resume: ["Retomar execuções", "As execuções pausadas voltarão a avançar."],
+    retry: ["Repetir falhas", "Serão criadas novas execuções para as falhas e os prazos esgotados, reaproveitando resultados quando possível."],
+    restart: ["Reiniciar execuções", "Somente as execuções encerradas serão reiniciadas do início com os mesmos parâmetros. Ações externas podem se repetir."],
+    cancel: ["Cancelar execuções", "As execuções ativas serão encerradas. As ações já realizadas não serão desfeitas."],
+  };
+  let outcome;
+  const selection = selectionTarget(items, ids);
+  const form = confirmation({
+    title: "Aplicar ação em lote?", ...selection,
+    fields: selection.fields + '<label>Ação<select name="action">' + Object.entries(choices).map(([key, [label]]) =>
+      '<option value="' + key + '">' + label + '</option>').join("") + '</select></label>',
+    confirm: choices.pause[0], description: choices.pause[1],
+  }, async data => {
+    outcome = await api("/api/runs/bulk", "POST", { ids, action: data.get("action") });
+  }, async () => { await refresh(); displayJSON("Resultado das ações", outcome); });
+  form.elements.action.addEventListener("change", ({ target }) => {
+    const [label, description] = choices[target.value];
+    updateConfirmation(form, label, description, target.value === "cancel");
+  });
+}
+
+function updateConfirmation(form, label, description, danger) {
+  const button = form.querySelector('[type="submit"]');
+  button.textContent = label;
+  button.className = "button " + (danger ? "destructive" : "primary");
+  form.querySelector("#confirmation-description").textContent = description;
 }
 
 function approvalPanel(task, run) {
@@ -1003,21 +1091,27 @@ function taskDetail(t, run) {
 }
 
 function bindTaskActions(inspector, run, task, refresh) {
+  const context = { target: run.definition.name + " · " + task.ref, detail: run.id };
   action(inspector, "rerun-task", () => {
     let rerun;
-    const key = crypto.randomUUID?.();
-    const options = key ? { headers: { "Idempotency-Key": key } } : {};
-    modal("Reexecutar a partir de " + escape(task.ref), jsonField("input", "Entrada da etapa", task.input || {}, 8), "Iniciar reexecução",
-      async data => {
-        rerun = await api("/api/runs/" + segment(run.id) + "/rerun", "POST", {
-          reRunFromTaskId: task.id, taskInput: parseJSON(data, "input"),
-        }, options);
-      }, () => { location.hash = runLink(rerun.id); });
+    const headers = replayHeaders();
+    confirmation({
+      title: "Reexecutar a partir desta etapa?", ...context, confirm: "Iniciar reexecução",
+      description: "Uma nova execução usará a entrada abaixo nesta etapa e reaproveitará resultados anteriores quando possível.",
+      fields: jsonField("input", "Entrada da etapa", task.input || {}, 5),
+    }, async data => {
+      rerun = await api("/api/runs/" + segment(run.id) + "/rerun", "POST", {
+        reRunFromTaskId: task.id, taskInput: parseJSON(data, "input"),
+      }, { headers });
+    }, () => { location.hash = runLink(rerun.id); });
   });
-  action(inspector, "skip-task", () => modal("Ignorar " + escape(task.ref), jsonField("output", "Saída substituta", {}, 5),
-    "Ignorar etapa", data => api("/api/runs/" + segment(run.id) + "/skip/" + segment(task.ref), "POST", { taskOutput: parseJSON(data, "output") }),
-    () => refresh(true)));
-  action(inspector, "resolve-task", () => humanDecision(task.id, () => refresh(true)));
+  action(inspector, "skip-task", () => confirmation({
+    title: "Ignorar esta etapa?", ...context, dismiss: "Manter etapa", confirm: "Ignorar etapa", danger: true,
+    description: "A etapa será marcada como ignorada. O workflow poderá avançar com a saída substituta.",
+    fields: jsonField("output", "Saída substituta", {}, 4),
+  }, data => api("/api/runs/" + segment(run.id) + "/skip/" + segment(task.ref), "POST", { taskOutput: parseJSON(data, "output") }),
+  () => refresh(true)));
+  action(inspector, "resolve-task", () => humanDecision(task.id, context, () => refresh(true)));
   for (const link of inspector.querySelectorAll('[data-action^="payload-"]')) {
     action(inspector, link.dataset.action, async () => {
       const id = link.dataset.action.slice(8);
@@ -1366,11 +1460,73 @@ async function run(root, id, selectedTask) {
   };
 }
 
+function runTarget(run) {
+  const name = run.implicit ? run.definition.description : run.definition.name;
+  return { target: name + " · v" + run.definition.version, detail: run.id };
+}
+
+function restartRun(run) {
+  const active = ["RUNNING", "PAUSED", "QUEUED"].includes(run.status);
+  const headers = replayHeaders();
+  let result;
+  const form = confirmation({
+    title: active ? "Cancelar e reiniciar esta execução?" : "Reiniciar esta execução?",
+    ...runTarget(run), danger: active, dismiss: active ? "Manter execução" : "Voltar",
+    confirm: active ? "Cancelar e reiniciar" : "Reiniciar execução",
+    description: (active ? "A execução atual será cancelada. " : "") +
+      "A nova execução usará a mesma versão desde a primeira etapa. O histórico será preservado e ações externas poderão se repetir." +
+      (run.parentId ? " A nova execução será independente da execução pai." : "") +
+      (active && run.parentId ? " O cancelamento poderá causar falha na execução pai." : ""),
+    fields: '<fieldset><legend>Parâmetros</legend>' +
+      '<label class="check"><input type="radio" name="mode" value="same" checked> Usar os mesmos parâmetros</label>' +
+      '<label class="check"><input type="radio" name="mode" value="edit"> Editar parâmetros</label></fieldset>' +
+      '<fieldset class="stack restart-fields" disabled hidden></fieldset>',
+  }, async data => {
+    const body = data.get("mode") === "edit" ? startParameters(data) : active ? {} : undefined;
+    if (active) body.cancelCurrent = true;
+    result = await api("/api/runs/" + segment(run.id) + "/restart", "POST", body, { headers });
+  }, () => { location.hash = runLink(result.id); });
+  const fields = form.querySelector(".restart-fields");
+  form.addEventListener("change", ({ target }) => {
+    if (target.name !== "mode") return;
+    fields.hidden = fields.disabled = target.value !== "edit";
+    if (!fields.hidden && !fields.hasChildNodes()) fields.innerHTML = startFields(run);
+    form.querySelector(".form-error").hidden = true;
+  });
+}
+
+function confirmRunAction(run, name, refresh) {
+  const options = {
+    cancel: {
+      title: "Cancelar esta execução?", dismiss: "Manter execução", confirm: "Cancelar execução", danger: true,
+      description: "A execução será encerrada e as etapas pendentes serão canceladas. Ações já realizadas não serão desfeitas." +
+        (run.parentId ? " O cancelamento poderá causar falha na execução pai." : ""),
+    },
+    pause: {
+      title: "Pausar esta execução?", dismiss: "Manter em execução", confirm: "Pausar execução",
+      description: "O workflow deixará de avançar até você retomá-lo. A execução continuará ocupando uma vaga.",
+    },
+    resume: {
+      title: "Retomar esta execução?", dismiss: "Manter pausada", confirm: "Retomar execução",
+      description: "O workflow voltará a avançar a partir das etapas pendentes.",
+    },
+    retry: {
+      title: "Repetir tarefas com falha?", confirm: "Repetir tarefas",
+      description: "Uma nova execução reaproveitará os resultados concluídos quando possível. As demais etapas serão processadas novamente.",
+    },
+  };
+  let result;
+  const headers = name === "retry" ? replayHeaders() : {};
+  confirmation({ ...options[name], ...runTarget(run) }, async () => {
+    result = await api("/api/runs/" + segment(run.id) + "/" + name, "POST", undefined, { headers });
+  }, () => run.id === result.id ? refresh(true) : location.hash = runLink(result.id));
+}
+
 function renderRun(root, id, r, refresh, toggleLive, live, disconnected) {
   const allowed = {
-    QUEUED: [["cancel", "Cancelar"]],
-    RUNNING: [["pause", "Pausar"], ["cancel", "Cancelar"]],
-    PAUSED: [["resume", "Retomar"], ["cancel", "Cancelar"]],
+    QUEUED: [["restart", "Reiniciar"], ["cancel", "Cancelar"]],
+    RUNNING: [["pause", "Pausar"], ["restart", "Reiniciar"], ["cancel", "Cancelar"]],
+    PAUSED: [["resume", "Retomar"], ["restart", "Reiniciar"], ["cancel", "Cancelar"]],
     FAILED: [["retry", "Repetir tarefas"], ["restart", "Reiniciar"]],
     TIMED_OUT: [["retry", "Repetir tarefas"], ["restart", "Reiniciar"]],
     COMPLETED: [["restart", "Reiniciar"]], CANCELED: [["restart", "Reiniciar"]],
@@ -1424,19 +1580,13 @@ function renderRun(root, id, r, refresh, toggleLive, live, disconnected) {
   action(root, "live", toggleLive);
   action(root, "trigger-event", () => showEventDetails(r.triggerEventId));
   action(root, "relations", () => showRunRelations(id));
-  action(root, "delete-run", () => confirmDeletion("Excluir execução",
-    "<p>A execução e suas tentativas serão exportadas e removidas do histórico.</p>",
-    "/api/runs/" + segment(id), "DELETE", undefined, () => { location.hash = "#/runs"; }));
+  action(root, "delete-run", () => confirmDeletion({
+    title: "Excluir esta execução?", ...runTarget(r), dismiss: "Manter execução", confirm: "Excluir execução",
+    description: "A execução e suas tentativas serão exportadas e removidas do histórico.",
+  }, "/api/runs/" + segment(id), "DELETE", undefined, () => { location.hash = "#/runs"; }));
   bindSignalPanel(root, r, refresh);
-  for (const [name, label] of visibleActions) {
-    action(root, name, () => {
-      let result;
-      const key = (name === "retry" || name === "restart") ? crypto.randomUUID?.() : undefined;
-      const options = key ? { headers: { "Idempotency-Key": key } } : {};
-      modal(label, "<p>Confirme a ação para esta execução.</p>", label, async () => {
-        result = await api("/api/runs/" + segment(id) + "/" + name, "POST", undefined, options);
-      }, () => id === result.id ? refresh(true) : location.hash = runLink(result.id));
-    });
+  for (const [name] of visibleActions) {
+    action(root, name, () => name === "restart" ? restartRun(r) : confirmRunAction(r, name, refresh));
   }
 }
 
@@ -1526,13 +1676,16 @@ function bindSignalPanel(root, run, refresh) {
   }
   action(root, "send-signal", () => {
     const waiting = run.definition.steps.find(step => step.type === "WAIT_SIGNAL" && run.tasks[step.id]?.at(-1)?.status === "WAITING");
-    const key = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+    const headers = replayHeaders();
     let result;
-    modal("Enviar sinal para esta execução", inputField("name", "Nome do sinal", waiting?.signal || "", "required") +
-      jsonField("payload", "Payload do sinal", {}, 6), "Enviar", async data => {
+    confirmation({
+      title: "Enviar sinal para esta execução?", ...runTarget(run), confirm: "Enviar sinal",
+      description: "O sinal poderá liberar uma etapa que aguarda esse evento.",
+      fields: inputField("name", "Nome do sinal", waiting?.signal || "", "required") + jsonField("payload", "Payload do sinal", {}, 5),
+    }, async data => {
       result = await api("/api/runs/" + segment(run.id) + "/signals", "POST", {
         name: data.get("name").trim(), payload: parseJSON(data, "payload"),
-      }, { headers: { "Idempotency-Key": key } });
+      }, { headers });
     }, () => {
       announce(result.consumedAt ? "Sinal consumido." : "Sinal registrado.");
       return refresh(true);
@@ -1540,10 +1693,19 @@ function bindSignalPanel(root, run, refresh) {
   });
 }
 
-function humanDecision(taskID, after) {
-  modal("Registrar decisão", '<label>Decisão<select name="decision"><option value="approve">Aprovar</option><option value="reject">Rejeitar</option></select></label>' +
-    jsonField("output", "Saída JSON", {}), "Salvar decisão", data => api("/api/tasks/" + segment(taskID) + "/resolve", "POST",
+function humanDecision(taskID, context, after) {
+  const approve = "A aprovação será registrada e o workflow poderá avançar com a saída informada.";
+  const form = confirmation({
+    title: "Registrar decisão nesta etapa?", ...context, description: approve, confirm: "Aprovar etapa",
+    fields: '<label>Decisão<select name="decision"><option value="approve">Aprovar</option><option value="reject">Rejeitar</option></select></label>' +
+      jsonField("output", "Saída JSON", {}, 4),
+  }, data => api("/api/tasks/" + segment(taskID) + "/resolve", "POST",
     { output: parseJSON(data, "output"), reject: data.get("decision") === "reject" }), after);
+  form.elements.decision.addEventListener("change", ({ target }) => {
+    const reject = target.value === "reject";
+    updateConfirmation(form, reject ? "Rejeitar etapa" : "Aprovar etapa",
+      reject ? "A rejeição será registrada e poderá causar a falha da execução." : approve, reject);
+  });
 }
 
 async function decisions(root) {
@@ -1561,7 +1723,8 @@ async function decisions(root) {
       date(item.createdAt), date(item.deadline), item.priority,
       item.external ? "Pela extensão" : writeButton("Registrar decisão", "decision-" + index),
     ]), empty("Nenhuma etapa aguardando decisão"));
-    items.forEach((item, index) => action(target, "decision-" + index, () => humanDecision(item.taskId, refresh)));
+    items.forEach((item, index) => action(target, "decision-" + index, () => humanDecision(item.taskId,
+      { target: item.workflow + " · " + item.ref, detail: item.runId }, refresh)));
   });
 }
 
@@ -1774,12 +1937,13 @@ async function queueDetails(root, key) {
     action(root, "pause-queue", () => {
       const pause = !info.pause;
       const title = pause ? "Pausar fila" : "Retomar fila";
-      const fields = pause ?
-        '<p>Novas entregas ficam suspensas neste domínio. Workers com tarefas em andamento podem terminar e os prazos continuam contando.</p>' +
-          inputField("reason", "Motivo (opcional)", "", 'maxlength="300"') :
-        '<p>Os workers poderão receber as tarefas disponíveis deste domínio.</p>';
-      modal(title, fields, title, data => api(endpoint + "/pause?" + scope, "PUT",
-        { paused: pause, reason: data.get("reason") || "" }), refresh);
+      confirmation({
+        title: title + "?", target: info.queue, detail: "Domínio " + (info.domain || "padrão"), confirm: title,
+        dismiss: pause ? "Manter ativa" : "Manter pausada",
+        description: pause ? "Novas entregas ficarão suspensas neste domínio. Tarefas em andamento poderão terminar e os prazos continuarão contando." :
+          "Os workers poderão receber as tarefas disponíveis deste domínio.",
+        fields: pause ? inputField("reason", "Motivo (opcional)", "", 'maxlength="300"') : "",
+      }, data => api(endpoint + "/pause?" + scope, "PUT", { paused: pause, reason: data.get("reason") || "" }), refresh);
     });
     action(root, "refresh", refresh);
     action(root, "prev", () => { offset -= limit; return refresh(); });
@@ -1894,8 +2058,10 @@ async function events(root) {
   action(root, "handler-new", () => handlerModal());
   handlers.forEach((handler, index) => {
     action(root, "handler-edit-" + index, () => handlerModal(handler));
-    action(root, "handler-remove-" + index, () => modal("Remover handler", '<p>' + escape(handler.name) + '</p>', "Remover",
-      () => api("/api/event/" + segment(handler.name), "DELETE"), route));
+    action(root, "handler-remove-" + index, () => confirmation({
+      title: "Remover este handler?", target: handler.name, dismiss: "Manter handler", confirm: "Remover handler", danger: true,
+      description: "Novos eventos deixarão de disparar as ações deste handler.",
+    }, () => api("/api/event/" + segment(handler.name), "DELETE"), route));
   });
   action(root, "hook-new", () => hookModal());
   hooks.forEach((h, i) => {
@@ -1904,11 +2070,15 @@ async function events(root) {
     action(root, "hook-edit-" + i, () => hookModal(h));
     action(root, "hook-rotate-" + i, () => {
       let output;
-      modal("Rotacionar chave", "<p>Atualize o token no serviço emissor após a rotação.</p>", "Gerar chave",
-        async () => { output = await api(endpoint + "/rotate", "POST"); }, () => showWebhookSecret(output));
+      confirmation({
+        title: "Substituir a chave do webhook?", target: h.name, dismiss: "Manter chave", confirm: "Substituir chave", danger: true,
+        description: "A chave atual deixará de funcionar. Atualize o serviço emissor com a nova chave para voltar a receber eventos.",
+      }, async () => { output = await api(endpoint + "/rotate", "POST"); }, () => showWebhookSecret(output));
     });
-    action(root, "hook-remove-" + i, () => modal("Remover webhook", '<p>' + escape(h.name) + '</p>', "Remover",
-      () => api(endpoint, "DELETE"), route));
+    action(root, "hook-remove-" + i, () => confirmation({
+      title: "Remover este webhook?", target: h.name, dismiss: "Manter webhook", confirm: "Remover webhook", danger: true,
+      description: "Este webhook deixará de receber eventos e a chave atual perderá a validade.",
+    }, () => api(endpoint, "DELETE"), route));
   });
   action(root, "publish", () => modal("Publicar evento", inputField("name", "Evento", "", "required") +
     inputField("correlation", "ID de correlação (opcional)", "", 'maxlength="200"') + jsonField("payload", "Payload JSON", {}),
@@ -1917,8 +2087,10 @@ async function events(root) {
     }), route));
   for (const [index, t] of triggers.entries()) {
     action(root, "edit-" + index, () => triggerModal(t));
-    action(root, "delete-" + index, () => modal("Remover gatilho", '<p>' + escape(t.name) + '</p>', "Remover",
-      () => api("/api/triggers/" + segment(t.name), "DELETE"), route));
+    action(root, "delete-" + index, () => confirmation({
+      title: "Remover este gatilho?", target: t.name, dismiss: "Manter gatilho", confirm: "Remover gatilho", danger: true,
+      description: "Novos eventos deixarão de iniciar execuções por este gatilho.",
+    }, () => api("/api/triggers/" + segment(t.name), "DELETE"), route));
   }
   await Promise.all([
     mountPagedSearch(root, "events", "/api/events/search", (target, items) => {
@@ -2048,7 +2220,7 @@ async function route() {
       case "workers": await (name === "-failures" ? workerFailureView(root, second) : name ? queueDetails(root, name) : workers(root)); break;
       case "events": await events(root); break;
       case "settings": await management(root, name, {
-        api, announce, action, button, writeButton, date, empty, escape, head, inputField, isAdmin, jsonField, modal, panel, parseJSON, pre, table, route, localEnabled,
+        api, announce, action, button, writeButton, date, empty, escape, head, inputField, isAdmin, jsonField, modal, confirmation, panel, parseJSON, pre, table, route, localEnabled, replayHeaders,
       }); break;
     }
   } catch (error) {
