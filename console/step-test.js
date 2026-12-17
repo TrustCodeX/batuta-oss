@@ -338,7 +338,8 @@ export function stepTester(workspace, editor, ui, hooks) {
     highlight(null);
     workspace.classList.remove("mapping-drag");
   });
-  editor.addEventListener("dragover", event => {
+  // A quick release can follow dragenter without a dragover on the final element.
+  function acceptField(event) {
     if (dragging === undefined) return;
     const link = dropTarget(event.target);
     highlight(link);
@@ -346,7 +347,9 @@ export function stepTester(workspace, editor, ui, hooks) {
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
     }
-  });
+  }
+  editor.addEventListener("dragenter", acceptField);
+  editor.addEventListener("dragover", acceptField);
   editor.addEventListener("dragleave", event => {
     if (!editor.contains(event.relatedTarget)) highlight(null);
   });
