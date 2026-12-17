@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {
+      "id": "approve",
+      "type": "HUMAN",
+      "timeoutSeconds": 1800,
+      "extension": {
+        "id": "slack",
+        "version": "1.0.0",
+        "action": "approve",
+        "credential": "REPLACE_WITH_WORKER_CREDENTIAL_ID",
+        "workspace": "T012345",
+        "approvers": ["U012345", "U067890"],
+        "policy": "all"
+      },
+      "input": { "text": "${workflow.input.text}" }
+    },
+    {
+      "id": "done",
+      "type": "SET",
+      "after": ["approve"],
+      "input": { "decision": "${approve.output.decision}" }
+    }
+  ],
+  "output": { "result": "${done.output.decision}" }
+}

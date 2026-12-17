@@ -273,7 +273,7 @@ func runSystemWork(ctx context.Context, store *Store, kind string, execute func(
 			default:
 				continue
 			}
-			ready, err := store.readActive(func(s *State) any {
+			ready, err := store.readExecution(func(s *State) any {
 				now := time.Now().UTC()
 				for _, run := range s.Runs {
 					if run.Status != "RUNNING" {
@@ -292,7 +292,7 @@ func runSystemWork(ctx context.Context, store *Store, kind string, execute func(
 				continue
 			}
 			var claim *Claim
-			if err := store.updateActive(func(s *State) error { claim = s.claimSystem(kind, time.Now().UTC()); return nil }); err != nil {
+			if err := store.updateExecution(func(s *State) error { claim = s.claimSystem(kind, time.Now().UTC()); return nil }); err != nil {
 				<-slots
 				log.Printf("%s dispatch: %v", kind, err)
 				continue
@@ -309,7 +309,7 @@ func runSystemWork(ctx context.Context, store *Store, kind string, execute func(
 				if ctx.Err() != nil {
 					return
 				}
-				if commitErr := store.updateActive(func(s *State) error {
+				if commitErr := store.updateExecution(func(s *State) error {
 					run, t, step := s.findTask(claim.Task.ID)
 					now := time.Now().UTC()
 					if t == nil || !leaseActive(t, run, step, now) || !secretEqual(claim.Task.Lease, t.Lease) {

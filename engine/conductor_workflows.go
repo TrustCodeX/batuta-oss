@@ -66,7 +66,7 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		return nil, err
 	}
 	var run *Run
-	err := a.store.update(func(s *State) error {
+	apply := func(s *State, lookup startLookup) error {
 		var definition Definition
 		var err error
 		if request.Workflow != nil {
@@ -89,7 +89,11 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		}
 		idKey := fmt.Sprintf("%s/%d/%s", definition.Name, definition.Version, request.IdempotencyKey)
 		if request.IdempotencyKey != "" {
-			if prior := s.Runs[s.Idempotency[idKey]]; prior != nil {
+			prior, _, err := lookup(idKey)
+			if err != nil {
+				return err
+			}
+			if prior != nil {
 				if request.Strategy == "FAIL" || (request.Strategy == "FAIL_ON_RUNNING" && !final(prior.Status)) {
 					return problem(409, "a chave já está associada a uma execução")
 				}
@@ -115,7 +119,15 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		s.advance(run, now)
 		s.audit(actor, "run.start", "workflow", fmt.Sprintf("%s/%d", definition.Name, definition.Version), run.ID)
 		return nil
-	})
+	}
+	// Inline definitions and keyed Conductor starts require registry lookup
+	// or strategy-specific replay under the full revision fence.
+	if request.Workflow == nil && request.IdempotencyKey == "" {
+		if handled, err := a.store.startIndependent(request.Name, request.Version, "", func(s *State) error { return apply(s, s.lookupStart) }); handled || err != nil {
+			return run, err
+		}
+	}
+	err := a.store.updateStart(apply)
 	return run, err
 }
 

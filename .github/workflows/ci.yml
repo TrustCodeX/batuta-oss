@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
         env:
           POSTGRES_USER: batuta
           POSTGRES_PASSWORD: fixture
@@ -37,7 +37,16 @@ jobs:
           cache-dependency-path: engine/go.sum
 
       - name: Start disposable JetStream
-        run: docker run --rm -d --name batuta-nats-ci -p 127.0.0.1:14225:4222 nats:2.11-alpine -js
+        run: |
+          set -euo pipefail
+          # Keep the standalone recovery test on the exact same local images.
+          nats=mirror.gcr.io/library/nats:2.11-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
+          pg=mirror.gcr.io/library/postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+          docker pull "$nats"
+          docker tag "$nats" nats:2.11-alpine
+          docker pull "$pg"
+          docker tag "$pg" postgres:17-alpine
+          docker run --rm -d --name batuta-nats-ci -p 127.0.0.1:14225:4222 nats:2.11-alpine -js
 
       - name: Start disposable Kafka
         run: |
@@ -51,7 +60,7 @@ jobs:
             -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@127.0.0.1:9093 \
             -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
             -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=false \
-            -e KAFKA_HEAP_OPTS='-Xms256m -Xmx512m' apache/kafka:4.1.2@sha256:5cc2a2fd93fa2687b44015eee04fb2c3edd9e526bd64bf8bec5ff1e268772e0e
+            -e KAFKA_HEAP_OPTS='-Xms256m -Xmx512m' mirror.gcr.io/apache/kafka:4.1.2@sha256:5cc2a2fd93fa2687b44015eee04fb2c3edd9e526bd64bf8bec5ff1e268772e0e
           for _ in {1..15}; do
             if docker exec batuta-kafka-ci /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 \
               --create --topic batuta.workflow.test --partitions 1 --replication-factor 1 --if-not-exists && \
@@ -70,6 +79,22 @@ jobs:
         run: |
           go -C engine test -race -count=1 ./...
           go -C engine vet ./...
+
+      - name: Exercise JetStream outage, cross-replica leases and HTTP rollback
+        run: |
+          go -C examples/jetstream vet ./...
+          python3 tests/jetstream-recovery.py
+
+      - name: Test Slack extension over HTTP and gRPC with a local Slack stub
+        run: |
+          go -C engine build -o "$RUNNER_TEMP/batuta-test-engine" .
+          BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" go -C examples/slack test -race -count=1 ./...
+
+      - name: Test Telegram approvals against the engine
+        run: BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" python3 -B -m unittest discover -s examples/telegram
+
+      - name: Test e-work and mixed approvals against the engine
+        run: BATUTA_TEST_ENGINE="$RUNNER_TEMP/batuta-test-engine" python3 -B -m unittest discover -s examples/ework
 
       - name: Check Go SDK and API specification
         run: |
@@ -113,7 +138,8 @@ jobs:
 
       - name: Build and start Batuta
         run: |
-          docker compose up --build -d
+          docker compose build --build-arg REGISTRY=mirror.gcr.io
+          docker compose up --no-build -d
           for _ in {1..30}; do
             if curl -fsS "$BATUTA_URL/api/health" > /dev/null; then exit 0; fi
             sleep 1
@@ -126,6 +152,7 @@ jobs:
           node tests/console-smoke.mjs
           node tests/operations-smoke.mjs
           node tests/visual-workflow-smoke.mjs
+          node tests/extensions-smoke.mjs
           BATUTA_SMOKE_ARCHIVE=true BATUTA_SMOKE_QUEUE_PAUSE=true BATUTA_SMOKE_REPLAY=true node tests/recovery-smoke.mjs
           BATUTA_SMOKE_ARCHIVE=true node tests/conductor-smoke.mjs
           node tests/responsive-smoke.mjs

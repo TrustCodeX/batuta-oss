@@ -44,7 +44,16 @@ type consoleSession struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
+// Only a local fragment can follow the fixed console root after login.
+func consoleFragment(value string) string {
+	if !strings.HasPrefix(value, "#/") || len(value) > 1024 || strings.ContainsAny(value, "\r\n\t\x00") {
+		return ""
+	}
+	return value
+}
+
 type oidcFlow struct {
+	Continue  string    `json:"c,omitempty"`
 	State     string    `json:"s"`
 	Nonce     string    `json:"n"`
 	Verifier  string    `json:"v"`
@@ -303,7 +312,7 @@ func (a *api) authLogin(w http.ResponseWriter, r *http.Request) {
 		authFailure(w, r, "unavailable")
 		return
 	}
-	state := oidcFlow{State: secretID(), Nonce: secretID(), Verifier: oauth2.GenerateVerifier(), ExpiresAt: time.Now().Add(oidcFlowLifetime)}
+	state := oidcFlow{Continue: consoleFragment(r.URL.Query().Get("continue")), State: secretID(), Nonce: secretID(), Verifier: oauth2.GenerateVerifier(), ExpiresAt: time.Now().Add(oidcFlowLifetime)}
 	sealed, err := auth.sealFlow(state)
 	if err != nil {
 		authFailure(w, r, "unavailable")
@@ -415,7 +424,7 @@ func (a *api) authCallback(w http.ResponseWriter, r *http.Request) {
 		authFailure(w, r, "unavailable")
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/"+consoleFragment(state.Continue), http.StatusSeeOther)
 }
 
 func (s *Store) sessionOrigin() string {

@@ -165,9 +165,10 @@ func (s *State) schedulerDue(now time.Time) bool {
 }
 
 func (store *Store) tickIfDue(now time.Time) error {
-	runnable, err := store.readActive(func(s *State) any { return s.schedulerDue(now) })
+	runnable, err := store.readExecution(func(s *State) any { return s.schedulerDue(now) })
 	if err != nil || string(runnable) != "true" {
 		return err
 	}
-	return store.updateActive(func(s *State) error { s.tick(now); return nil })
+	// A tick appends new schedule slots, but never reads past slots or worker presence.
+	return store.updateExecution(func(s *State) error { s.tick(now); return nil })
 }

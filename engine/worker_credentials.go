@@ -35,8 +35,9 @@ type workerCredential struct {
 }
 
 type workerAuthorization struct {
-	ID     string
-	Digest string
+	notified bool
+	ID       string
+	Digest   string
 }
 
 func isWorkerCredentialActive(value workerCredential, digest string, now time.Time) bool {

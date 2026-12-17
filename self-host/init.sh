@@ -16,6 +16,7 @@ tmp_env=$(mktemp .env.XXXXXX)
 trap 'rm -f "$tmp_env"' EXIT
 printf 'BATUTA_ADMIN_TOKEN=%s\nBATUTA_WORKER_TOKEN=%s\nBATUTA_LOCAL_ADMIN_PASSWORD=%s\n' \
   "$admin_token" "$worker_token" "$admin_password" > "$tmp_env"
+printf 'BATUTA_SETTINGS_KEY=%s\n' "$(openssl rand -base64 32)" >> "$tmp_env"
 if ! ln "$tmp_env" .env; then
   printf '%s\n' 'Falha ao criar .env. Confira o arquivo e as permissões.' >&2
   exit 1

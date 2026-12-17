@@ -47,7 +47,7 @@ func (s *State) appendAudit(entry AuditEntry, now time.Time) {
 		}
 		delete(s.Audit, oldest.ID)
 	}
-	entry.ID, entry.At = newID(), now
+	entry.ID, entry.At = newID(), now.UTC()
 	s.Audit[entry.ID] = entry
 }
 
@@ -73,7 +73,7 @@ func (a *api) auditEntries(w http.ResponseWriter, r *http.Request) error {
 	if !from.IsZero() && !to.IsZero() && !from.Before(to) {
 		return problem(400, "from precisa preceder to")
 	}
-	return a.showActive(w, func(s *State) any {
+	value, err := a.store.readAudit(func(s *State) any {
 		items := []AuditEntry{}
 		needle := strings.ToLower(q.Get("q"))
 		for _, entry := range s.Audit {
@@ -101,4 +101,5 @@ func (a *api) auditEntries(w http.ResponseWriter, r *http.Request) error {
 		})
 		return viewPage(items, offset, limit)
 	})
+	return showState(w, value, err)
 }

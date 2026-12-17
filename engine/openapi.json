@@ -16,6 +16,439 @@
     }
   ],
   "paths": {
+    "/api/extensions": {
+      "get": {
+        "operationId": "listExtensions",
+        "summary": "Lista extensões e último contato para administradores",
+        "tags": [
+          "Extensões"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExtensionInstallation"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worker/extension": {
+      "post": {
+        "operationId": "exchangeExtension",
+        "summary": "Registra manifesto, reserva convites, confirma entrega ou registra voto",
+        "tags": [
+          "Extensões"
+        ],
+        "security": [
+          {
+            "worker": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtensionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "operationId": "listSettings",
+        "summary": "Lista variáveis e metadados de secrets para administradores",
+        "tags": [
+          "Configuração"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "credential": {
+                            "type": "string"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "env",
+                              "secret"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string",
+                            "description": "Somente para env"
+                          }
+                        },
+                        "required": [
+                          "credential",
+                          "workflow",
+                          "step",
+                          "kind",
+                          "id",
+                          "name",
+                          "updatedAt"
+                        ]
+                      }
+                    },
+                    "secretsEnabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "secretsEnabled"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/{name}": {
+      "put": {
+        "operationId": "putSetting",
+        "summary": "Cria ou substitui um valor no escopo informado",
+        "tags": [
+          "Configuração"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "credential": {
+                      "type": "string"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "env",
+                        "secret"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "Somente para env"
+                    }
+                  },
+                  "required": [
+                    "credential",
+                    "workflow",
+                    "step",
+                    "kind",
+                    "id",
+                    "name",
+                    "updatedAt"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "credential": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "env",
+                      "secret"
+                    ]
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "credential",
+                  "workflow",
+                  "step",
+                  "kind",
+                  "value"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/id/{id}": {
+      "delete": {
+        "operationId": "deleteSetting",
+        "summary": "Exclui uma configuração pelo ID",
+        "tags": [
+          "Configuração"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Sem conteúdo"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ]
+      }
+    },
+    "/api/worker/tasks/{id}/settings": {
+      "post": {
+        "operationId": "resolveSettings",
+        "summary": "Entrega valores à credencial individual com lease ativo",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "worker": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "env": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "secrets": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "env",
+                    "secrets"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "lease": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lease"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Estado do motor e armazenamento",
@@ -3548,7 +3981,19 @@
             }
           }
         },
-        "operationId": "getApiAuthLogin"
+        "operationId": "getApiAuthLogin",
+        "parameters": [
+          {
+            "name": "continue",
+            "in": "query",
+            "description": "Fragmento local do console após login, como #/runs/abc.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^#/"
+            }
+          }
+        ]
       }
     },
     "/api/auth/callback": {
@@ -5305,6 +5750,17 @@
                     },
                     "totalWorkers": {
                       "type": "integer"
+                    },
+                    "jetstream": {
+                      "description": "Contadores locais desde o início desta réplica para filas com avisos JetStream. published conta confirmações do broker, repeated conta novas reservas de avisos pendentes, errors conta falhas de despacho, claimed e empty contam reservas notificadas com e sem tarefa.",
+                      "type": "object",
+                      "properties": {
+                        "published": {"type": "integer"},
+                        "repeated": {"type": "integer"},
+                        "errors": {"type": "integer"},
+                        "claimed": {"type": "integer"},
+                        "empty": {"type": "integer"}
+                      }
                     },
                     "activeWorkers": {
                       "type": "integer"
@@ -9683,6 +10139,325 @@
         ]
       }
     },
+    "/api/queues/{queue}/transport": {
+      "get": {
+        "operationId": "getQueueTransport",
+        "summary": "Consulta o transporte da fila e os perfis disponíveis para o administrador",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "http",
+                            "jetstream"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string"
+                        },
+                        "stream": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "description": "Copie a revisão atual ao substituir ou remover uma configuração."
+                        }
+                      },
+                      "required": [
+                        "mode"
+                      ]
+                    },
+                    "profiles": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "postgres": {
+                      "type": "boolean"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "applied": {
+                      "type": "boolean",
+                      "description": "Configuração aplicada pelo motor consultado. Não mede a conexão ao broker."
+                    },
+                    "override": {
+                      "type": "boolean"
+                    },
+                    "default": {
+                      "type": "string",
+                      "description": "Stream padrão ou vazio para HTTP."
+                    }
+                  },
+                  "required": [
+                    "current",
+                    "profiles",
+                    "postgres",
+                    "subject",
+                    "applied",
+                    "override",
+                    "default"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Fila, domínio ou configuração inválida"
+          },
+          "401": {
+            "description": "Autenticação necessária"
+          },
+          "403": {
+            "description": "Requer administrador"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setQueueTransport",
+        "summary": "Salva o transporte por fila e domínio sem reiniciar o motor",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "http",
+                      "jetstream",
+                      "default"
+                    ],
+                    "description": "jetstream exige profile e stream. default remove a configuração local."
+                  },
+                  "profile": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "description": "Copie a revisão atual ao substituir ou remover uma configuração."
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Fila, domínio ou configuração inválida"
+          },
+          "401": {
+            "description": "Autenticação necessária"
+          },
+          "403": {
+            "description": "Requer administrador"
+          },
+          "409": {
+            "description": "Requer PostgreSQL, revisão atual e limites disponíveis"
+          },
+          "422": {
+            "description": "Conexão ou associação do stream inválida"
+          }
+        }
+      }
+    },
+    "/api/queues/{queue}/transport/test": {
+      "post": {
+        "operationId": "testQueueTransport",
+        "summary": "Consulta o assunto no JetStream e detecta o stream quando omitido, sem publicar nem salvar",
+        "tags": [
+          "Workers"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "jetstream"
+                    ]
+                  },
+                  "profile": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "profile"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "stream": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "stream"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Fila, domínio ou configuração inválida"
+          },
+          "401": {
+            "description": "Autenticação necessária"
+          },
+          "403": {
+            "description": "Requer administrador"
+          },
+          "409": {
+            "description": "Requer PostgreSQL, revisão atual e limites disponíveis"
+          },
+          "422": {
+            "description": "Conexão ou associação do stream inválida"
+          }
+        }
+      }
+    },
     "/api/queues/{queue}/pause": {
       "put": {
         "operationId": "setWorkerQueuePause",
@@ -11253,6 +12028,334 @@
       }
     },
     "schemas": {
+      "ExtensionField": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ]
+      },
+      "ExtensionAction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "HUMAN",
+              "WORKER"
+            ]
+          },
+          "queue": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionField"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "queue"
+        ]
+      },
+      "ExtensionManifest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionAction"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "actions"
+        ]
+      },
+      "ApprovalChannel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "credential": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "approvers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "credential",
+          "action",
+          "workspace",
+          "approvers"
+        ]
+      },
+      "ExtensionBinding": {
+        "description": "Uma instalação ou uma votação HUMAN com 2 a 50 canais e até 50 contas no total. Cada conta é identificada por extensão, workspace e ID. Uma política e um prazo valem para todos os canais.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "credential": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "workspace": {
+                "type": "string"
+              },
+              "approvers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 50,
+                "uniqueItems": true
+              },
+              "policy": {
+                "enum": [
+                  "any",
+                  "all",
+                  "majority"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "credential",
+              "action"
+            ],
+            "not": {
+              "required": [
+                "channels"
+              ]
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "policy",
+              "channels"
+            ],
+            "properties": {
+              "policy": {
+                "enum": [
+                  "any",
+                  "all",
+                  "majority"
+                ]
+              },
+              "channels": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 50,
+                "items": {
+                  "$ref": "#/components/schemas/ApprovalChannel"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ExtensionInstallation": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ExtensionManifest"
+          },
+          "seen": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "credential",
+          "name",
+          "online",
+          "manifest",
+          "seen"
+        ]
+      },
+      "ExtensionRequest": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "enum": [
+              "register",
+              "claim",
+              "delivered",
+              "vote"
+            ]
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ExtensionManifest"
+          },
+          "task": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "receipt": {
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "approved",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "ExtensionResponse": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "receipt": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "secrets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "outcome": {
+            "enum": [
+              "approved",
+              "rejected",
+              "pending"
+            ]
+          },
+          "run": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "participants": {
+            "type": "integer"
+          }
+        }
+      },
       "TaskDecision": {
         "type": "object",
         "required": ["kind", "outcome", "actor"],
@@ -11339,6 +12442,9 @@
       "Step": {
         "type": "object",
         "properties": {
+          "extension": {
+            "$ref": "#/components/schemas/ExtensionBinding"
+          },
           "decisionJoin": {
             "type": "object",
             "required": ["agent", "human", "policy"],
@@ -11472,6 +12578,11 @@
           },
           "count": {
             "type": "integer"
+          },
+          "notified": {
+            "type": "boolean",
+            "default": false,
+            "description": "Reserva individual após um aviso de fila. Exige waitMs zero e restringe a seleção a WORKER, mesmo com credencial dedicada. Não se aplica ao polling em lote."
           },
           "waitMs": {
             "type": "integer",

@@ -1,0 +1,32 @@
+BEGIN
+Result (actual time=1.615..1.616 rows=1 loops=1)
+  Buffers: shared hit=930
+  InitPlan 2
+    ->  Aggregate (actual time=1.614..1.614 rows=1 loops=1)
+          Buffers: shared hit=930
+          CTE active
+            ->  Seq Scan on batuta_active_run (actual time=1.339..1.356 rows=4 loops=1)
+                  Buffers: shared hit=845
+          ->  HashAggregate (actual time=1.495..1.503 rows=2 loops=1)
+                Group Key: active.bucket
+                Batches: 1  Memory Usage: 80kB
+                Buffers: shared hit=930
+                ->  Append (actual time=1.342..1.440 rows=5 loops=1)
+                      Buffers: shared hit=930
+                      ->  CTE Scan on active (actual time=1.341..1.361 rows=4 loops=1)
+                            Buffers: shared hit=845
+                      ->  Nested Loop Semi Join (actual time=0.004..0.004 rows=0 loops=1)
+                            Join Filter: (active_1.record_key = (batuta_record.payload ->> 'parentId'::text))
+                            Buffers: shared hit=1
+                            ->  Index Scan using batuta_finished_children on batuta_record (actual time=0.004..0.004 rows=0 loops=1)
+                                  Buffers: shared hit=1
+                            ->  CTE Scan on active active_1 (never executed)
+                      ->  Index Scan using batuta_scheduler_data on batuta_record batuta_record_1 (actual time=0.008..0.073 rows=1 loops=1)
+                            Filter: (bucket <> 'workers'::text)
+                            Rows Removed by Filter: 100
+                            Buffers: shared hit=84
+Planning:
+  Buffers: shared hit=282
+Planning Time: 1.041 ms
+Execution Time: 1.701 ms
+ROLLBACK

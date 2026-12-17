@@ -18,6 +18,10 @@ import (
 const maxRunRemoval = 100
 
 type runRemoval struct {
+	Busy      bool          `json:"-"`
+	WriteTime time.Duration `json:"-"`
+	Lag       time.Duration `json:"-"`
+
 	IDs     []string `json:"ids"`
 	Archive string   `json:"archive,omitempty"`
 }
@@ -230,6 +234,15 @@ func (a *api) deleteRuns(w http.ResponseWriter, r *http.Request) error {
 			return problem(400, "ID da execução inválido")
 		}
 	}
+	actor := authenticatedPrincipal(r)
+	if a.store.pg != nil {
+		result, err := a.store.removePostgresRuns(r.Context(), request.IDs, nil, actor, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		respond(w, 200, result)
+		return nil
+	}
 	var result runRemoval
 	if err := a.store.update(func(s *State) error {
 		related, protected := s.runRemovalIndex()
@@ -237,7 +250,7 @@ func (a *api) deleteRuns(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		result, err = removeExportedRuns(s, a.store.retentionDir, authenticatedPrincipal(r), runs, time.Now().UTC())
+		result, err = removeExportedRuns(s, a.store.retentionDir, actor, runs, time.Now().UTC())
 		return err
 	}); err != nil {
 		return err
@@ -247,6 +260,9 @@ func (a *api) deleteRuns(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (store *Store) pruneRuns(cutoff, now time.Time) (runRemoval, error) {
+	if store.pg != nil {
+		return store.removePostgresRuns(context.Background(), nil, &cutoff, principal{Role: "admin", Method: "retention"}, now)
+	}
 	var result runRemoval
 	err := store.update(func(s *State) error {
 		related, protected := s.runRemovalIndex()
@@ -258,10 +274,20 @@ func (store *Store) pruneRuns(cutoff, now time.Time) (runRemoval, error) {
 	return result, err
 }
 
+// Revisit a full batch after yielding to normal traffic. Bound each burst
+// to five transactions and back off early when the writer fence is slow.
+func retentionDelay(batch int, result runRemoval, err error) time.Duration {
+	if err == nil && len(result.IDs) == maxRunRemoval && batch < 5 && result.WriteTime < 250*time.Millisecond {
+		return 5 * time.Second
+	}
+	return time.Hour
+}
+
 func (store *Store) runRetention(ctx context.Context, keep time.Duration) {
 	if keep <= 0 {
 		return
 	}
+	batch := 0
 	timer := time.NewTimer(time.Minute)
 	defer timer.Stop()
 	for {
@@ -269,13 +295,35 @@ func (store *Store) runRetention(ctx context.Context, keep time.Duration) {
 		case <-ctx.Done():
 			return
 		case now := <-timer.C:
+			started := time.Now()
+			batch++
 			result, err := store.pruneRuns(now.UTC().Add(-keep), now.UTC())
-			if err != nil {
-				log.Printf("retenção de execuções: %v", err)
-			} else if len(result.IDs) > 0 {
-				log.Printf("retenção de execuções: %d exportadas em %s", len(result.IDs), result.Archive)
+			elapsed := time.Since(started)
+			backlog := "n/a"
+			delay := time.Hour
+			if store.pg != nil {
+				delay = retentionDelay(batch, result, err)
+				if !result.Busy {
+					sample, sampleErr := store.retentionBacklog(ctx, now.UTC().Add(-keep))
+					if sampleErr != nil {
+						log.Printf("falha ao consultar execuções vencidas: %v", sampleErr)
+					} else {
+						backlog = sample.String()
+						if sample.count == 0 {
+							delay = time.Hour
+						}
+					}
+				}
 			}
-			timer.Reset(time.Hour)
+			removed := len(result.IDs)
+			if err != nil {
+				removed = 0
+			}
+			log.Printf("retenção de execuções: lote=%d removidas=%d duração=%s escrita=%s atraso=%s ocupada=%t vencidas=%s arquivo=%s erro=%v", batch, removed, elapsed, result.WriteTime, result.Lag, result.Busy, backlog, result.Archive, err)
+			if delay == time.Hour {
+				batch = 0
+			}
+			timer.Reset(delay)
 		}
 	}
 }

@@ -453,12 +453,25 @@ func (a *api) conductorRun(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) conductorSearch(w http.ResponseWriter, r *http.Request) error {
 	query := r.URL.Query()
-	matches, err := parseFilter(query.Get("query"), workflowSearchFields)
+	plan := workflowFilter{}
+	parser := filterParser{fields: workflowSearchFields, exact: plan.add}
+	matches, err := parser.parse(query.Get("query"))
 	if err != nil {
 		return problem(400, err.Error())
 	}
 	needle := strings.ToLower(query.Get("freeText"))
 	actor := authenticatedPrincipal(r)
+	if a.store.pg != nil {
+		if parser.residual || plan.unsupported || (needle != "" && needle != "*") {
+			plan = workflowFilter{unsupported: true}
+		}
+		page, err := a.store.searchCompatibleRuns(r, actor, plan, matches, needle)
+		if err != nil {
+			return err
+		}
+		respond(w, 200, page)
+		return nil
+	}
 	return a.show(w, func(s *State) any {
 		results := []Object{}
 		for _, run := range s.Runs {
@@ -554,6 +567,9 @@ func (a *api) conductorUpdate(w http.ResponseWriter, r *http.Request) error {
 		}
 		now := time.Now().UTC()
 		actor := authenticatedPrincipal(r)
+		if t.Approval != nil {
+			return problem(403, "decisão reservada à extensão")
+		}
 		if actor.Role == approvalClientRole {
 			if t.Type != "HUMAN" || !s.allowsRun(actor, run) {
 				return problem(404, "tarefa não encontrada")

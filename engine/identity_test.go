@@ -145,7 +145,8 @@ func TestConsoleOIDCAuthorizationAndLogout(t *testing.T) {
 	}
 	issue := func(mode, failure string) *http.Cookie {
 		t.Helper()
-		login := do("GET", "/api/auth/login", "", nil, 302)
+		destination := "#/runs/abc123/step?tab=details&ref=abc%2Fdef"
+		login := do("GET", "/api/auth/login?continue="+url.QueryEscape(destination), "", nil, 302)
 		authorize, parseErr := url.Parse(login.Header().Get("Location"))
 		if parseErr != nil {
 			t.Fatal(parseErr)
@@ -176,7 +177,7 @@ func TestConsoleOIDCAuthorizationAndLogout(t *testing.T) {
 			}
 			return nil
 		}
-		if cb.Header().Get("Location") != "/" || len(cb.Result().Cookies()) != 2 {
+		if cb.Header().Get("Location") != "/"+destination || len(cb.Result().Cookies()) != 2 {
 			t.Fatalf("callback did not establish session: %s", cb.Header().Get("Location"))
 		}
 		session := cb.Result().Cookies()[1]
@@ -295,4 +296,12 @@ func TestConsoleProviderRecoversWithoutStoppingWorkers(t *testing.T) {
 		t.Fatal("OIDC discovery was not marked ready")
 	}
 	call(t, h, "GET", "/api/auth/login", "", "", 302)
+}
+
+func TestConsoleFragment(t *testing.T) {
+	for _, value := range []string{"https://example.org", "//example.org", "/runs", "#/runs/abc\r\nHeader", "#/" + strings.Repeat("a", 1024)} {
+		if consoleFragment(value) != "" {
+			t.Fatal("accepted invalid destination")
+		}
+	}
 }

@@ -16,11 +16,18 @@ type filterParser struct {
 	tokens []string
 	index  int
 	fields map[string]string
+	// Optional exact conjunction for storage engines that can filter before paging.
+	exact    func(string, []string)
+	residual bool
 }
 
 var queryToken = regexp.MustCompile(`^\s*(>=|<=|<>|!=|=|>|<|\(|\)|,|'(?:[^']|'')*'|"(?:\\.|[^"\\])*"|[a-zA-Z0-9_:@%.*+-]+)`)
 
 func parseFilter(query string, fields map[string]string) (predicate, error) {
+	return (&filterParser{fields: fields}).parse(query)
+}
+
+func (p *filterParser) parse(query string) (predicate, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || query == "*" {
 		return func(Object) bool { return true }, nil
@@ -28,7 +35,6 @@ func parseFilter(query string, fields map[string]string) (predicate, error) {
 	if len(query) > 2048 {
 		return nil, fmt.Errorf("filtro excede 2048 caracteres")
 	}
-	p := &filterParser{fields: fields}
 	for query != "" {
 		match := queryToken.FindStringSubmatch(query)
 		if match == nil {
@@ -73,6 +79,7 @@ func (p *filterParser) expr(depth int) (predicate, error) {
 		return nil, err
 	}
 	for p.take("OR") {
+		p.residual = true
 		right, err := p.and(depth)
 		if err != nil {
 			return nil, err
@@ -104,6 +111,7 @@ func (p *filterParser) term(depth int) (predicate, error) {
 		return nil, fmt.Errorf("filtro muito aninhado")
 	}
 	if p.take("NOT") {
+		p.residual = true
 		val, err := p.term(depth + 1)
 		if err != nil {
 			return nil, err
@@ -148,6 +156,11 @@ func (p *filterParser) term(depth int) (predicate, error) {
 		if !p.take(")") {
 			return nil, fmt.Errorf("feche a lista do IN")
 		}
+		if !negated && p.exact != nil {
+			p.exact(field, options)
+		} else {
+			p.residual = true
+		}
 		return func(item Object) bool {
 			for _, option := range options {
 				if compareField(field, item[field], option) == 0 {
@@ -160,6 +173,11 @@ func (p *filterParser) term(depth int) (predicate, error) {
 	value, err := p.value()
 	if err != nil {
 		return nil, err
+	}
+	if op == "=" && p.exact != nil {
+		p.exact(field, []string{value})
+	} else {
+		p.residual = true
 	}
 	if op == "LIKE" {
 		pattern := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(value), "%", ".*"), "_", ".") + "$"
@@ -255,23 +273,15 @@ func asNumber(value any) (float64, bool) {
 }
 
 func searchPage(items []Object, r *http.Request, fields map[string]string, defaultSort string) Object {
-	q := r.URL.Query()
-	offset, _ := strconv.Atoi(q.Get("start"))
-	limit, _ := strconv.Atoi(q.Get("size"))
-	if limit < 1 || limit > 200 {
-		limit = 50
-	}
-	field, order, _ := strings.Cut(q.Get("sort"), ":")
-	field = fields[strings.ToLower(field)]
-	if field == "" {
-		field = defaultSort
-	}
-	ascending := strings.EqualFold(order, "asc")
+	offset, limit, field, ascending := searchOptions(r, fields, defaultSort)
 	sort.SliceStable(items, func(i, j int) bool {
 		left, right := items[i][field], items[j][field]
 		cmp := compareField(field, left, fmt.Sprint(right))
-		if left == nil && right == nil {
-			cmp = 0
+		if right == nil {
+			cmp = 1
+			if left == nil {
+				cmp = 0
+			}
 		}
 		if cmp == 0 {
 			return fmt.Sprint(items[i]["workflowId"], items[i]["taskId"]) < fmt.Sprint(items[j]["workflowId"], items[j]["taskId"])
@@ -283,6 +293,21 @@ func searchPage(items []Object, r *http.Request, fields map[string]string, defau
 	})
 	offset = max(0, min(offset, len(items)))
 	return Object{"totalHits": len(items), "results": items[offset:min(len(items), offset+limit)]}
+}
+
+func searchOptions(r *http.Request, fields map[string]string, defaultSort string) (int, int, string, bool) {
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("start"))
+	limit, _ := strconv.Atoi(q.Get("size"))
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	field, order, _ := strings.Cut(q.Get("sort"), ":")
+	field = fields[strings.ToLower(field)]
+	if field == "" {
+		field = defaultSort
+	}
+	return max(0, offset), limit, field, strings.EqualFold(order, "asc")
 }
 
 var workflowSearchFields = map[string]string{

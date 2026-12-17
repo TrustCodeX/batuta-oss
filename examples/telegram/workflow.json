@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "id": "notify", "type": "WORKER", "queue": "telegram-send",
+      "extension": {
+        "id": "telegram", "version": "1.0.0", "action": "send",
+        "credential": "WORKER_CREDENTIAL_ID"
+      },
+      "input": {"text": "${workflow.input.text}"}
+    },
+    {
+      "id": "approve", "type": "HUMAN", "after": ["notify"], "timeoutSeconds": 1800,
+      "extension": {
+        "id": "telegram", "version": "1.0.0", "action": "approve",
+        "credential": "WORKER_CREDENTIAL_ID", "workspace": "123456789",
+        "approvers": ["987654321"], "policy": "all"
+      },
+      "input": {"text": "${workflow.input.text}"}
+    }
+  ],
+  "output": {"decision": "${approve.output.decision}", "actor": "${approve.output.actor}"}
+}

@@ -494,3 +494,23 @@ dialog .panel-head { position: sticky; top: 0; z-index: 1; background: #f7faf8; 
   dialog, .flow-expanded-dialog { max-height: calc(var(--top-pane) - 16px); }
   #notice { bottom: calc(100dvh - var(--top-pane) + 10px); }
 }
+
+.transport-scope, .transport-fields { overflow-wrap: anywhere; }
+.transport-option, .transport-fields {
+  min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px;
+}
+label.transport-option { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.transport-option input { width: 16px; height: 16px; flex: none; margin: 2px 0; accent-color: var(--accent); }
+.transport-option:has(:checked) { background: var(--accent-light); border-color: var(--accent); }
+.transport-option:has(:disabled) { cursor: default; color: var(--dim); background: var(--canvas); }
+.transport-option small { display: block; margin-top: 5px; font-weight: 400; line-height: 1.5; }
+.transport-fields:not([hidden]) { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); margin: 0; }
+.transport-fields code { color: var(--accent-dark); }
+.extension-guide { border: 1px solid var(--line); border-radius: 12px; padding: var(--panel-pad); }
+.extension-guide h3 { font-size: 1.4rem; }
+.extension-guide .row > span, .extension-guide .row > strong { padding: 5px 9px; border-radius: 6px; font-size: .9rem; }
+.extension-guide .row > span { background: #fff3d5; color: #754600; }
+.extension-guide .row > strong { background: var(--accent-light); color: var(--accent-dark); }
+.extension-guide summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+.extension-guide ol { padding-left: 1.5rem; line-height: 1.55; }
+.extension-guide li + li { margin-top: 8px; }

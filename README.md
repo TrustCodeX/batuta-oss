@@ -1,8 +1,14 @@
 # Batuta
 
+[Extensões e configuração / Extensions and settings](docs/extensions.md)
+
 Motor de workflows e decisões de negócio. O motor é escrito em Go e o console web é empacotado em uma imagem independente. O Batuta usa a API do Conductor como referência e tem código, armazenamento e releases próprios.
 
 Veja a [documentação em português](https://oss.trustcode.me/pt/batuta/) e [em inglês](https://oss.trustcode.me/en/batuta/). Para instalar as imagens oficiais, use o [pacote Docker Compose da v0.26.6](https://oss.trustcode.me/downloads/batuta-self-host-v0.26.6.tar.gz). O guia abaixo compila o código localmente.
+
+Em **Workers → Configurar fila**, administradores podem selecionar HTTP ou JetStream por fila e domínio sem reiniciar o motor. Consulte os [perfis de conexão e o passo a passo](docs/worker-notifications.md#português).
+
+Acompanhe o [plano de transportes para workers](docs/worker-transports.md) e o [exemplo experimental com JetStream](examples/jetstream/).
 
 ## Início rápido
 
@@ -165,6 +171,7 @@ Por padrão, uma réplica persiste snapshots no volume Docker `data`. Preserve o
 - **Webhooks** recebem JSON em `POST /api/hooks/{nome}`. Envie o token exclusivo como Bearer e, para deduplicar, informe `Idempotency-Key`. O token administrativo e o de worker são separados do token de cada webhook. Em **Eventos → Webhooks → Como chamar**, o console mostra o cabeçalho e um comando curl.
 - **gRPC** é habilitado com `BATUTA_GRPC_ADDR`. Em uma instalação com TLS, informe `BATUTA_GRPC_TLS_CERT` e `BATUTA_GRPC_TLS_KEY`. Sem TLS, use loopback ou habilite explicitamente `BATUTA_GRPC_ALLOW_PLAINTEXT` em rede isolada. O [protocolo nativo](engine/rpc/batuta.proto) oferece polling, heartbeat, logs, conclusão e acompanhamento de execuções. Envie `authorization: Bearer <token>` na metadata. Se rodar em Docker e precisar acessar a porta, configure uma publicação de porta para a interface desejada.
 - **Payloads** podem ser enviados como JSON de até 16 MiB e referenciados por `{"$payload":"<id>"}`. A instalação com volume local usa o diretório `payloads` ao lado do snapshot. Para réplicas PostgreSQL, aponte `BATUTA_PAYLOAD_DIR` para um volume compartilhado se quiser habilitar blobs. Workers baixam apenas referências contidas na tarefa cujo lease possuem. Preserve esse diretório junto com o backup do estado.
+- [Métricas de transações e travas do PostgreSQL / PostgreSQL transaction and lock metrics](docs/postgres-revision.md)
 - **Observabilidade** expõe `GET /healthz` para liveness e `GET /readyz` para prontidão do armazenamento. `GET /api/health` inclui a versão e a revisão. Configure o Prometheus para coletar `GET /metrics` usando o Bearer dedicado `BATUTA_METRICS_TOKEN`. A rota anterior `/api/metrics` ainda aceita o token administrativo.
 - **Identidade** pode usar um cliente confidencial de um provedor OIDC para autenticar o console. A sessão dá acesso de administrador ou consulta conforme os grupos e sujeitos configurados. Consulte o [guia de integração](https://oss.trustcode.me/pt/batuta/integration/).
 
@@ -263,6 +270,10 @@ Administradores podem excluir uma execução encerrada nos detalhes ou seleciona
 As remoções gravam primeiro um GZIP em `BATUTA_RETENTION_DIR` (no Compose, `/data/run-exports`). Na confirmação, marque **Baixar exportação** para salvar uma cópia no computador. Se a gravação da exportação falhar, o registro continua no Batuta. As referências a payloads continuam no backend de armazenamento configurado. Uma chave de início antiga não dispara outra execução depois da remoção.
 
 `BATUTA_RETENTION_DAYS` controla o prazo das execuções encerradas. Com `0`, a remoção é manual. Guarde o volume ou sua cópia protegida junto com o backup PostgreSQL.
+
+No PostgreSQL, cada réplica inicia a retenção após um minuto. Apenas uma por vez prepara um lote de até 100 execuções. Se o lote encher e a escrita durar menos de 250 ms, a réplica espera cinco segundos e tenta outro lote, até cinco por rodada. Depois aguarda uma hora. Famílias com mais de 100 integrantes permanecem no histórico.
+
+A exportação ocorre antes do bloqueio de escrita. O motor confere novamente o conteúdo, os vínculos e as agendas sob o bloqueio. Se algo invalidar a seleção, a operação é cancelada. Os logs de cada lote mostram a duração, o tempo sob bloqueio e o atraso da execução mais antiga removida em relação ao prazo. A contagem de vencidas inclui as protegidas e indica `100+` acima de 100, com a data da atualização mais antiga. A primeira inicialização após a atualização pode demorar enquanto o PostgreSQL cria os índices de histórico de forma concorrente.
 
 ## Compatibilidade com Conductor
 

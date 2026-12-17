@@ -21,17 +21,21 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Workers_Poll_FullMethodName      = "/batuta.v1.Workers/Poll"
-	Workers_Heartbeat_FullMethodName = "/batuta.v1.Workers/Heartbeat"
-	Workers_AppendLog_FullMethodName = "/batuta.v1.Workers/AppendLog"
-	Workers_Complete_FullMethodName  = "/batuta.v1.Workers/Complete"
-	Workers_Fail_FullMethodName      = "/batuta.v1.Workers/Fail"
+	Workers_Extension_FullMethodName       = "/batuta.v1.Workers/Extension"
+	Workers_ResolveSettings_FullMethodName = "/batuta.v1.Workers/ResolveSettings"
+	Workers_Poll_FullMethodName            = "/batuta.v1.Workers/Poll"
+	Workers_Heartbeat_FullMethodName       = "/batuta.v1.Workers/Heartbeat"
+	Workers_AppendLog_FullMethodName       = "/batuta.v1.Workers/AppendLog"
+	Workers_Complete_FullMethodName        = "/batuta.v1.Workers/Complete"
+	Workers_Fail_FullMethodName            = "/batuta.v1.Workers/Fail"
 )
 
 // WorkersClient is the client API for Workers service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type WorkersClient interface {
+	Extension(ctx context.Context, in *ExtensionRequest, opts ...grpc.CallOption) (*ExtensionResponse, error)
+	ResolveSettings(ctx context.Context, in *SettingsRequest, opts ...grpc.CallOption) (*SettingsResponse, error)
 	Poll(ctx context.Context, in *PollRequest, opts ...grpc.CallOption) (*PollResponse, error)
 	Heartbeat(ctx context.Context, in *TaskUpdate, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	AppendLog(ctx context.Context, in *TaskUpdate, opts ...grpc.CallOption) (*emptypb.Empty, error)
@@ -45,6 +49,26 @@ type workersClient struct {
 
 func NewWorkersClient(cc grpc.ClientConnInterface) WorkersClient {
 	return &workersClient{cc}
+}
+
+func (c *workersClient) Extension(ctx context.Context, in *ExtensionRequest, opts ...grpc.CallOption) (*ExtensionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExtensionResponse)
+	err := c.cc.Invoke(ctx, Workers_Extension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workersClient) ResolveSettings(ctx context.Context, in *SettingsRequest, opts ...grpc.CallOption) (*SettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettingsResponse)
+	err := c.cc.Invoke(ctx, Workers_ResolveSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *workersClient) Poll(ctx context.Context, in *PollRequest, opts ...grpc.CallOption) (*PollResponse, error) {
@@ -101,6 +125,8 @@ func (c *workersClient) Fail(ctx context.Context, in *TaskUpdate, opts ...grpc.C
 // All implementations must embed UnimplementedWorkersServer
 // for forward compatibility.
 type WorkersServer interface {
+	Extension(context.Context, *ExtensionRequest) (*ExtensionResponse, error)
+	ResolveSettings(context.Context, *SettingsRequest) (*SettingsResponse, error)
 	Poll(context.Context, *PollRequest) (*PollResponse, error)
 	Heartbeat(context.Context, *TaskUpdate) (*emptypb.Empty, error)
 	AppendLog(context.Context, *TaskUpdate) (*emptypb.Empty, error)
@@ -116,6 +142,12 @@ type WorkersServer interface {
 // pointer dereference when methods are called.
 type UnimplementedWorkersServer struct{}
 
+func (UnimplementedWorkersServer) Extension(context.Context, *ExtensionRequest) (*ExtensionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Extension not implemented")
+}
+func (UnimplementedWorkersServer) ResolveSettings(context.Context, *SettingsRequest) (*SettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveSettings not implemented")
+}
 func (UnimplementedWorkersServer) Poll(context.Context, *PollRequest) (*PollResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Poll not implemented")
 }
@@ -150,6 +182,42 @@ func RegisterWorkersServer(s grpc.ServiceRegistrar, srv WorkersServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&Workers_ServiceDesc, srv)
+}
+
+func _Workers_Extension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExtensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkersServer).Extension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Workers_Extension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkersServer).Extension(ctx, req.(*ExtensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Workers_ResolveSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkersServer).ResolveSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Workers_ResolveSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkersServer).ResolveSettings(ctx, req.(*SettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _Workers_Poll_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -249,6 +317,14 @@ var Workers_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "batuta.v1.Workers",
 	HandlerType: (*WorkersServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Extension",
+			Handler:    _Workers_Extension_Handler,
+		},
+		{
+			MethodName: "ResolveSettings",
+			Handler:    _Workers_ResolveSettings_Handler,
+		},
 		{
 			MethodName: "Poll",
 			Handler:    _Workers_Poll_Handler,

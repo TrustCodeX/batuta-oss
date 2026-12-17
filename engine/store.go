@@ -11,6 +11,8 @@ import (
 )
 
 type State struct {
+	Extensions           map[string]installation            `json:"extensions,omitempty"`
+	Settings             map[string]runtimeSetting          `json:"settings,omitempty"`
 	DeletedDefinitions   map[string]map[int]bool            `json:"deletedDefinitions,omitempty"`
 	WorkflowConcurrency  map[string]workflowConcurrency     `json:"workflowConcurrency,omitempty"`
 	Projects             map[string]Project                 `json:"projects,omitempty"`
@@ -26,6 +28,7 @@ type State struct {
 	Schedules            map[string]Schedule                `json:"schedules"`
 	Schemas              map[string]map[int]SchemaSpec      `json:"schemas"`
 	RunOperationReceipts map[string]replayReceipt           `json:"runOperationReceipts,omitempty"`
+	QueueTransports      map[string]queueTransport          `json:"queueTransports,omitempty"`
 	PausedQueues         map[string]queuePause              `json:"pausedQueues,omitempty"`
 	Dispatches           map[string][]time.Time             `json:"dispatches,omitempty"`
 	Conductor            map[string]map[int]json.RawMessage `json:"conductor"`
@@ -41,6 +44,10 @@ type State struct {
 }
 
 type Store struct {
+	notificationMu           sync.RWMutex
+	notifications            map[string]*notificationStats
+	transportDefaults        map[string]queueTransport
+	appliedTransports        map[string]queueTransport
 	watchMu                  sync.Mutex
 	queueWatches             map[string]*queueWatch
 	watchSignal              chan struct{}
@@ -101,18 +108,21 @@ func openStore(path string) (*Store, error) {
 }
 
 func (s *Store) update(fn func(*State) error) error {
-	return s.updateState(fn, false)
+	return s.updateState("", fn, false)
 }
 
 func (s *Store) updateActive(fn func(*State) error) error {
-	return s.updateState(fn, true)
+	return s.updateState("", fn, true)
 }
 
-func (s *Store) updateState(fn func(*State) error, activeOnly bool) error {
+func (s *Store) updateState(operation string, fn func(*State) error, activeOnly bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pg != nil {
-		return s.updatePostgres(fn, activeOnly)
+		if operation == "" {
+			operation = revisionCaller(fn)
+		}
+		return s.updatePostgres(operation, fn, activeOnly)
 	}
 	before, after, next, err := stateChange(s.state, fn)
 	if err != nil {
@@ -192,10 +202,18 @@ func (s *Store) read(fn func(*State) any) (json.RawMessage, error) {
 }
 
 func (s *Store) readActive(fn func(*State) any) (json.RawMessage, error) {
+	return s.readProjection(false, fn)
+}
+
+func (s *Store) readExecution(fn func(*State) any) (json.RawMessage, error) {
+	return s.readProjection(true, fn)
+}
+
+func (s *Store) readProjection(executionOnly bool, fn func(*State) any) (json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pg != nil {
-		if err := s.refreshPostgres(); err != nil {
+		if err := s.refreshProjection(executionOnly); err != nil {
 			return nil, err
 		}
 	}

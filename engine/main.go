@@ -138,6 +138,10 @@ func main() {
 		log.Fatal(err)
 	}
 	server := &http.Server{Addr: setting("BATUTA_ADDR", "127.0.0.1:8080"), Handler: handlers.router(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	notificationsDone, err := startWorkerNotifications(ctx, store)
+	if err != nil {
+		log.Fatal(err)
+	}
 	outboundDone := make(chan struct{})
 	natsDone := make(chan struct{})
 	kafkaDone := make(chan struct{})
@@ -182,6 +186,7 @@ func main() {
 	cancel()
 	<-shutdownDone
 	<-retentionDone
+	<-notificationsDone
 	<-outboundDone
 	<-natsDone
 	<-kafkaDone

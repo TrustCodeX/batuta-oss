@@ -102,7 +102,9 @@ type queuePollRequest struct {
 	caller                workerAuthorization
 }
 
-func (p queuePollRequest) allowAgent() bool { return p.caller.ID != "" && !p.legacy }
+func (p queuePollRequest) allowAgent() bool {
+	return p.caller.ID != "" && !p.legacy && !p.caller.notified
+}
 
 type queuePollState struct {
 	ready, paused, limited, renew bool
@@ -165,7 +167,7 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 		}
 		defer s.releaseQueueClaim(watch)
 	}
-	claims, fallback, err := p.claim(ctx, s.pg.db)
+	claims, fallback, err := p.claim(ctx, s.pg)
 	if err == nil && len(claims) > 0 {
 		s.notifyWatchers()
 	}
@@ -176,13 +178,14 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 // their snapshot. KEY SHARE is compatible across dispatchers but excludes
 // those mutations until the lease and run are committed. The last revision
 // UPDATE publishes the change to both new and old replicas' caches.
-func (p queuePollRequest) claim(ctx context.Context, db *sql.DB) ([]*Claim, bool, error) {
-	tx, err := db.BeginTx(ctx, nil)
+func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Claim, bool, error) {
+	tx, err := pg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT revision FROM batuta_revision WHERE id=1 FOR KEY SHARE`); err != nil {
+	trace := pg.revisionMetrics.trace(tx, "queue_poll", "queue")
+	defer trace.finish()
+	if _, err := trace.lock(ctx, true); err != nil {
 		return nil, false, err
 	}
 
@@ -221,12 +224,18 @@ WHERE (batuta_record.payload->>'seenAt')::timestamptz <= $3`, key, worker, now.A
 			return nil, false, err
 		}
 	}
+	if len(claims) > 0 {
+		trace.caller = "queue_claim"
+	} else if renewed != 0 {
+		trace.caller = "worker_renew"
+	}
 	if len(claims) > 0 || renewed != 0 {
+		trace.publishing()
 		if _, err := tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`); err != nil {
 			return nil, false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := trace.commit(); err != nil {
 		return nil, false, err
 	}
 	return claims, false, nil
@@ -239,12 +248,13 @@ SELECT q.task_id, q.run_id, q.ref, r.payload
 FROM batuta_worker_queue q
 JOIN batuta_record r ON r.bucket='runs' AND r.record_key=q.run_id
 WHERE q.queue=$1 AND q.domain=$2 AND q.ready_at <= $4 AND (q.kind='WORKER' OR $3)
+  AND coalesce(r.payload->'tasks'->q.ref->-1->>'workerCredentialId', $6::text) = $6
 ORDER BY q.priority DESC, q.ready_at, q.task_id
 LIMIT $5 FOR UPDATE OF r SKIP LOCKED
 `
 
 func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Time) ([]*Claim, error) {
-	rows, err := tx.QueryContext(ctx, postgresClaimCandidates, p.queue, p.domain, p.allowAgent(), now, p.count)
+	rows, err := tx.QueryContext(ctx, postgresClaimCandidates, p.queue, p.domain, p.allowAgent(), now, p.count, p.caller.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -276,6 +286,9 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 		}
 		for _, step := range run.Definition.Steps {
 			if step.ID == ref {
+				if step.Extension != nil && step.Extension.Credential != p.caller.ID {
+					break
+				}
 				t.CredentialID = p.caller.ID
 				claims = append(claims, claimWorkerTask(candidate{run, t, step}, p.worker, p.legacy, now))
 				runs[runID] = run

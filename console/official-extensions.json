@@ -1,0 +1,60 @@
+[
+  {
+    "name": "Slack",
+    "version": "1.0.0",
+    "stage": "Versão inicial",
+    "description": "Envie uma mensagem ao canal da equipe ou solicite uma decisão por mensagem direta. O workflow pode aguardar uma pessoa, a maioria ou todos os aprovadores.",
+    "actions": ["Enviar mensagem", "Solicitar aprovação"],
+    "queue": "slack-send",
+    "setup": [
+      "Crie um aplicativo no Slack usando o manifesto em examples/slack/slack-app.yaml. Instale no workspace e habilite Socket Mode e interatividade.",
+      "Gere uma credencial de worker para a fila slack-send, sem domínio. Use o token em BATUTA_EXTENSION_TOKEN.",
+      "Defina BATUTA_URL com o endereço do motor. Para aprovações, forneça SLACK_APP_TOKEN com connections:write desde o primeiro registro.",
+      "Execute os comandos abaixo com as variáveis exportadas no ambiente. Verifique o registro em Instalações e os logs do container para conferir a conexão com o Slack.",
+      "Em Variáveis e secrets, cadastre SLACK_BOT_TOKEN com chat:write para cada etapa. Para notificações, defina também SLACK_CHANNEL. Use IDs de workspace e membros nas aprovações."
+    ],
+    "commands": [
+      "docker pull docker.io/trustcodex/batuta-engine:slack-v0.32.0",
+      "docker run --rm -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e SLACK_APP_TOKEN docker.io/trustcodex/batuta-engine:slack-v0.32.0"
+    ]
+  },
+  {
+    "name": "Telegram",
+    "version": "1.0.0",
+    "stage": "Piloto",
+    "description": "Envie uma mensagem para um chat e solicite votos em conversas privadas. Cada pessoa precisa iniciar o bot antes de receber pedidos de aprovação.",
+    "actions": ["Enviar mensagem", "Solicitar aprovação"],
+    "queue": "telegram-send",
+    "setup": [
+      "Crie um bot exclusivo com @BotFather. Cada aprovador deve enviar /start ao bot. Use apenas uma instância e mantenha o bot sem webhook.",
+      "Gere uma credencial para a fila telegram-send sem domínio e use o token em BATUTA_EXTENSION_TOKEN.",
+      "Exporte BATUTA_URL com a origem HTTPS do console e TELEGRAM_BOT_TOKEN com o token do bot. Execute os comandos abaixo.",
+      "Em Variáveis e secrets, salve TELEGRAM_BOT_TOKEN como secret para cada etapa e credencial. Na etapa de notificação, defina TELEGRAM_CHAT_ID como variável.",
+      "Na aprovação, use o ID numérico do bot como workspace e os IDs numéricos dos usuários como aprovadores. Use examples/telegram/workflow.json como exemplo."
+    ],
+    "commands": [
+      "docker pull docker.io/trustcodex/batuta-engine:telegram-v0.32.1",
+      "docker run --rm --read-only -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e TELEGRAM_BOT_TOKEN docker.io/trustcodex/batuta-engine:telegram-v0.32.1"
+    ]
+  },
+  {
+    "name": "e-work",
+    "version": "1.0.0",
+    "stage": "Oficial",
+    "description": "Envie tarefas e receba decisões pela API web ou pelo gateway de organizações. Cada instalação usa uma única API.",
+    "actions": ["Enviar tarefa", "Solicitar aprovação"],
+    "queue": "ework-send",
+    "setup": [
+      "Crie uma credencial exclusiva para ework-send sem domínio. Exporte BATUTA_EXTENSION_TOKEN e BATUTA_URL com a origem HTTPS do console.",
+      "Exporte EWORK_URL com a origem HTTPS do e-work e EWORK_WORKSPACE com um ID estável para esta instalação.",
+      "Na web, crie uma chave com acesso completo para a caixa emissora e exporte EWORK_API_KEY. Use endereços dos destinatários. Sim aprova e Não ou recusa rejeita. Aceitar mantém a votação aberta.",
+      "Para o gateway, substitua EWORK_API_KEY por EWORK_GATEWAY_KEY e use endereços de relações com consentimento para compartilhar conclusões. Concluir aprova e recusar rejeita.",
+      "Em Variáveis e secrets, salve EWORK_TO na etapa de envio. Para aprovações, salve EWORK_RECIPIENTS como um objeto JSON que associa cada ID ao endereço de destino.",
+      "No editor, use o mesmo workspace e os IDs do objeto. Adicionar canal permite combinar extensões. Use um volume privado e uma instância por instalação."
+    ],
+    "commands": [
+      "docker pull docker.io/trustcodex/batuta-engine:ework-v0.33.1",
+      "docker run --rm --read-only -v batuta-ework:/data -e BATUTA_URL -e BATUTA_EXTENSION_TOKEN -e EWORK_URL -e EWORK_API_KEY -e EWORK_WORKSPACE docker.io/trustcodex/batuta-engine:ework-v0.33.1"
+    ]
+  }
+]

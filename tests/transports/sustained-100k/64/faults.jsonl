@@ -1,0 +1,6 @@
+{"t": 30.146, "target": "broker", "action": "kill", "code": 0}
+{"t": 35.267, "target": "broker", "action": "start", "code": 0}
+{"t": 55.109, "target": "batuta-bench-a", "action": "kill", "code": 0}
+{"t": 60.203, "target": "batuta-bench-a", "action": "start", "code": 0}
+{"t": 80.115, "target": "batuta-bench-b", "action": "kill", "code": 0}
+{"t": 85.207, "target": "batuta-bench-b", "action": "start", "code": 0}

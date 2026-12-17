@@ -54,7 +54,7 @@ const workflowRunsLink = name => "#/runs?" + new URLSearchParams({ workflow: nam
 const definitionLink = d => "#/workflows/" + segment(d.name) + "/" + Number(d.version);
 const projectLink = id => "#/projects/" + segment(id);
 const builderLink = d => d ? "#/workflows/edit/" + segment(d.name) + "/" + Number(d.version) : "#/workflows/new";
-const editorUI = () => ({ escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
+const editorUI = extensions => ({ extensions, escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
 const writeButton = (label, action, type) => isAdmin() ? button(label, action, type) : "";
 const button = (label, action, type = "") => '<button class="button ' + type + '" data-action="' + action + '" type="button">' + label + '</button>';
 const empty = (title, description = "") => '<div class="empty"><strong>' + title + '</strong>' + (description ? '<p>' + description + '</p>' : "") + '</div>';
@@ -131,9 +131,10 @@ async function signOut(event) {
 }
 
 function login() {
+  const destination = location.hash.startsWith("#/") ? "?continue=" + encodeURIComponent(location.hash) : "";
   app.innerHTML = '<div class="login-wrap"><section class="login"><div class="brand"><span class="mark" aria-hidden="true"></span>Batuta</div>' +
     '<h1>Acessar o console</h1>' +
-    (oidcReady ? '<a class="button primary identity-login" href="/api/auth/login">Entrar com ' + escape(oidcProviderName) + '</a>' :
+    (oidcReady ? '<a class="button primary identity-login" href="/api/auth/login' + escape(destination) + '">Entrar com ' + escape(oidcProviderName) + '</a>' :
       oidcEnabled ? '<p class="dim">O provedor OIDC está iniciando ou temporariamente indisponível.</p>' : "") +
     (loginError ? '<p class="form-error" role="alert">' + escape(loginError) + '</p>' : "") +
     (localEnabled ? '<form class="stack" data-local-login><label>Usuário<input name="username" autocomplete="username" required></label>' +
@@ -435,6 +436,8 @@ const flowPortLabel = (selector, port) =>
   port === "continue" ? "Continuação" : port === -1 ? "Padrão" : selector.cases[port] || "Texto vazio";
 
 function flowNodeDetail(step, task) {
+  if (step.extension?.channels) return "Aprovação · " + step.extension.channels.map(ch => ch.id).join(" + ");
+  if (step.extension) return step.extension.id + " · " + step.extension.action + " · v" + step.extension.version;
   switch (step.type) {
     case "HUMAN": return "Aprovação manual";
     case "DECISION_JOIN": return {require_agreement: "Exige concordância", human_overrides: "Decisão humana prevalece",
@@ -954,8 +957,29 @@ async function runs(root, workflowName) {
   await refresh();
 }
 
+function approvalPanel(task, run) {
+  if (!task.approval) return "";
+  const binding = run.definition.steps.find(step => step.id === task.ref)?.extension;
+  if (!binding) return "";
+  const votes = task.approval.votes || {};
+  const voters = (binding.channels || [binding]).flatMap(ch => ch.approvers.map(id => {
+    const actor = [ch.id, ch.workspace, id].join("/");
+    const key = binding.channels ? actor : id;
+    return { actor, vote: Object.hasOwn(votes, key) ? votes[key] : null };
+  }));
+  const required = binding.policy === "any" ? 1 : binding.policy === "all" ? voters.length : Math.floor(voters.length / 2) + 1;
+  const approved = voters.filter(v => v.vote === "approved").length;
+  const rejected = voters.filter(v => v.vote === "rejected").length;
+  return '<h3>Votação</h3><p>Aprovações ' + approved + ' de ' + required + ' · Rejeições ' + rejected +
+    '</p>' + voters.map(({ actor, vote }) => {
+      const label = vote === "approved" ? "Aprovou" : vote === "rejected" ? "Rejeitou" :
+        task.status === "WAITING" && run.status === "RUNNING" ? "Aguardando voto" : "Sem voto";
+      return '<p>' + escape(actor) + ' · ' + label + '</p>';
+    }).join("");
+}
+
 function taskDetail(t, run) {
-  const resolve = ["HUMAN", "YIELD"].includes(t.type) && t.status === "WAITING" ? button("Registrar decisão", "resolve-task", "primary") : "";
+  const resolve = !t.approval && ["HUMAN", "YIELD"].includes(t.type) && t.status === "WAITING" ? button("Registrar decisão", "resolve-task", "primary") : "";
   const terminal = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED"].includes(run.status);
   const settled = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED", "SKIPPED"].includes(t.status);
   const payloadLinks = [...findPayloads(t.input), ...findPayloads(t.output)].filter((id, index, all) => all.indexOf(id) === index);
@@ -967,7 +991,7 @@ function taskDetail(t, run) {
     [decisionKind[t.decision.kind], decisionOutcome[t.decision.outcome], t.decision.actor].filter(Boolean).map(escape).join(" · ") + '</p>' : "";
   return '<div class="row"><small>Tentativa ' + t.attempt + '</small>' + badge(t.status) + '</div><p class="dim">' +
     [t.type, t.queue, t.worker, date(t.startedAt || t.readyAt)].filter(Boolean).map(escape).join(" · ") + '</p>' +
-    decision + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
+    decision + approvalPanel(t, run) + (t.error ? '<p class="form-error">' + escape(t.error) + '</p>' : "") +
     '<div><h3>Entrada</h3>' + pre(t.input) + '</div><div><h3>Saída</h3>' +
     (t.output == null ? '<p class="dim">' + (settled ? 'Sem saída registrada.' : 'Ainda sem saída.') + '</p>' : pre(t.output)) + '</div>' +
     (t.child ? '<a class="text-link" href="' + runLink(t.child) + '">Abrir subworkflow</a>' : "") +
@@ -1535,9 +1559,93 @@ async function decisions(root) {
         '<br><small>' + (item.type === "HUMAN" ? "Aprovação humana" : "Retomada manual") + '</small>',
       escape(item.workflow) + ' · v' + item.version,
       date(item.createdAt), date(item.deadline), item.priority,
-      writeButton("Registrar decisão", "decision-" + index),
+      item.external ? "Pela extensão" : writeButton("Registrar decisão", "decision-" + index),
     ]), empty("Nenhuma etapa aguardando decisão"));
     items.forEach((item, index) => action(target, "decision-" + index, () => humanDecision(item.taskId, refresh)));
+  });
+}
+
+function transportPath(key) {
+  const [queue, domain = ""] = key.split("@");
+  return "/api/queues/" + segment(queue) + "/transport?" + new URLSearchParams({domain});
+}
+
+function chooseQueue() {
+  const attrs = 'maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,79}"';
+  let key, info;
+  modal("Configurar fila", '<div class="split">' + inputField("queue", "Fila", "", "required " + attrs) +
+    inputField("domain", "Domínio (opcional)", "", attrs) + '</div>' +
+    '<small>Use o nome definido na etapa WORKER. Deixe o domínio vazio para usar o padrão.</small>',
+    "Continuar", async data => {
+      key = data.get("queue") + (data.get("domain") ? "@" + data.get("domain") : "");
+      info = await api(transportPath(key));
+    }, () => transportModal(key, info));
+}
+
+function transportModal(key, info) {
+  const {current, subject, profiles = []} = info;
+  const available = info.postgres && profiles?.length;
+  const path = transportPath(key);
+  const choice = (value, title, description, disabled = false) =>
+    '<label class="transport-option"><input required type="radio" name="mode" value="' + value + '"' +
+    (current.mode === value && !disabled ? " checked" : "") + (disabled ? " disabled" : "") +
+    '><span><strong>' + title + '</strong><small>' + description + '</small></span></label>';
+  const payload = data => ({
+    mode: data.get("mode"), revision: current.revision || "",
+    ...(data.get("mode") === "jetstream" ? {profile: data.get("profile"), stream: data.get("stream").trim()} : {}),
+  });
+  const form = modal("Transporte da fila",
+    '<div class="transport-scope"><strong>' + escape(key) + '</strong> · ' +
+      (info.override ? "Definido no console" : "Padrão da instalação") + '</div>' +
+    '<div class="split">' +
+      choice("http", "HTTP", "O worker consulta a API e aguarda uma tarefa.") +
+      choice("jetstream", "NATS JetStream", "O aviso chega pelo NATS. A reserva continua pela API.", !available) +
+    '</div>' +
+    (!available ? '<p class="form-error">' + (info.postgres ?
+      'Nenhum perfil NATS disponível. Monte o arquivo de perfis nas réplicas e reabra esta tela.' :
+      'O transporte dinâmico requer PostgreSQL. Esta instalação usa HTTP.') + '</p>' : "") +
+    '<fieldset class="transport-fields" hidden><div class="split"><label>Conexão NATS<select name="profile" required>' +
+      (current.profile && !profiles?.includes(current.profile) ? '<option selected disabled value="">Perfil indisponível</option>' : "") +
+      (profiles || []).map(name => '<option' + (name === current.profile ? " selected" : "") + '>' + escape(name) + '</option>').join("") +
+      '</select></label>' + inputField("stream", "Stream existente", current.stream, 'required maxlength="96" placeholder="Detectar ao testar"') +
+    '</div><div>Assunto <code>' + escape(subject) + '</code></div>' +
+    '<small>Configure um consumidor pull durável para este assunto e um worker compatível. Deixe o stream vazio para detectá-lo no teste. Nenhuma mensagem será publicada.</small>' +
+    '<div class="row">' + button("Testar conexão", "test-stream") + '<span role="status"></span></div></fieldset>' +
+    (info.override ? '<label class="check"><input type="radio" name="mode" value="default"> Restaurar padrão da instalação (' +
+      (info.default ? 'JetStream · ' + escape(info.default) : 'HTTP') + ')</label>' : "") +
+    '<small>As réplicas aplicam a mudança sem reiniciar. Tarefas em andamento mantêm a reserva. Ao voltar para HTTP, mantenha workers de polling ativos.</small>',
+    "Salvar transporte", data => api(path, "PUT", payload(data)), async () => {
+      announce("Configuração salva. As réplicas buscam alterações a cada segundo.");
+      const target = form.elements.mode.value === "default" ? "#/workers" : "#/workers/" + segment(key);
+      if (location.hash === target) await route();
+      else location.hash = target;
+    });
+  const fields = form.querySelector("fieldset");
+  const result = fields.querySelector('[role="status"]');
+  const test = fields.querySelector("button");
+  let generation = 0;
+  function update() {
+    generation++;
+    fields.hidden = fields.disabled = form.elements.mode.value !== "jetstream";
+    result.textContent = "";
+    form.querySelector('[type="submit"]').disabled = !info.postgres || !form.elements.mode.value;
+  }
+  update();
+  form.addEventListener("input", update);
+  action(form, "test-stream", async () => {
+    if (!fields.querySelector("select").reportValidity()) return;
+    const check = ++generation;
+    test.disabled = true;
+    result.textContent = "Consultando…";
+    try {
+      const {stream} = await api(path.replace("/transport?", "/transport/test?"), "POST", payload(new FormData(form)));
+      if (check === generation) {
+        form.elements.stream.value = stream;
+        result.textContent = "Conexão e assunto confirmados.";
+      }
+    } catch (error) {
+      if (check === generation) result.textContent = error.message;
+    } finally { test.disabled = false; }
   });
 }
 
@@ -1546,11 +1654,12 @@ async function workers(root) {
   root.innerHTML = head("Workers", "Acompanhe filas e a última consulta de cada worker.", button("Atualizar", "refresh") +
     '<a class="button" href="#/workers/-failures">Falhas de tarefas</a>' +
     (isAdmin() ? '<a class="button" href="#/settings/credentials">Credenciais de workers</a>' : "")) +
-    panel("Filas", table(["Fila", "Estado", "Aguardando", "Com atraso", "Em execução"], Object.entries(queues).sort().map(([name, stats]) =>
+    panel("Filas", table(["Fila", "Estado", "Transporte", "Aguardando", "Com atraso", "Em execução"], Object.entries(queues).sort().map(([name, stats]) =>
       ['<a href="#/workers/' + segment(name) + '">' + escape(name) + '</a>', stats.paused ? badge("PAUSED") : "Ativa",
-        stats.queued, stats.delayed || 0, stats.running]), empty("Nenhuma fila registrada"))) +
+        stats.jetstream ? "JetStream" : "HTTP", stats.queued, stats.delayed || 0, stats.running]), empty("Nenhuma fila registrada")), writeButton("Configurar fila", "configure-queue")) +
     panel("Workers registrados", table(["Worker", "Fila", "Domínio", "Última consulta"], workers.map(worker =>
       [escape(worker.id), escape(worker.queue), escape(worker.domain || "—"), date(worker.seenAt)]), empty("Nenhum worker fez polling ainda")));
+  action(root, "configure-queue", chooseQueue);
   action(root, "refresh", route);
 }
 
@@ -1600,12 +1709,14 @@ async function queueDetails(root, key) {
   let offset = 0;
   let status = "";
   let request = 0;
+  let pendingChecks = 0;
 
   async function refresh() {
     const sequence = ++request;
     const scope = new URLSearchParams({ domain });
     const options = new URLSearchParams({ domain, status, limit, offset });
-    const [info, work] = await Promise.all([api(endpoint + "?" + scope), api(endpoint + "/tasks?" + options)]);
+    const [info, work, transport] = await Promise.all([api(endpoint + "?" + scope), api(endpoint + "/tasks?" + options),
+      isAdmin() ? api(transportPath(key)) : null]);
     if (!root.isConnected || sequence !== request) return;
     if (!work.items.length && offset > 0) {
       offset = Math.max(0, offset - limit);
@@ -1620,6 +1731,16 @@ async function queueDetails(root, key) {
       '<div class="stats">' + [["Na fila", info.counts.queued], ["Em execução", info.counts.running],
         ["Com atraso", info.counts.delayed], ["Workers ativos", info.activeWorkers]].map(([label, count]) =>
         '<div class="stat"><small>' + label + '</small><strong>' + count + '</strong></div>').join("") + '</div>' +
+      (transport ? panel("Transporte da fila", '<div class="panel-body transport-scope"><strong>' +
+        (transport.current.mode === "jetstream" ? 'NATS JetStream</strong> · ' + escape(transport.current.profile) + ' / ' +
+          escape(transport.current.stream) + ' · <code>' + escape(transport.subject) + '</code>' : 'HTTP</strong> · Polling') +
+        (!transport.applied ? '<p>Esta réplica ainda não aplicou a configuração. Atualize para conferir o estado.</p>' : "") + '</div>',
+        button("Configurar transporte", "configure-transport")) : "") +
+      (info.jetstream ? panel("Avisos via NATS JetStream",
+        '<p>Contadores desta réplica desde a ativação da fila. A reserva das tarefas continua pela API HTTP.</p>' +
+        table(["Avisos confirmados", "Reagendados", "Falhas", "Tarefas reservadas", "Sem tarefa"],
+          [[info.jetstream.published, info.jetstream.repeated, info.jetstream.errors, info.jetstream.claimed,
+            info.jetstream.empty].map(value => escape(String(value)))])) : "") +
       panel("Tarefas da fila", table(["Etapa", "Execução", "Status", "Worker", "Pronta em"], work.items.map(task => [
         '<strong>' + escape(task.ref) + '</strong><br><small>Tentativa ' + task.attempt + '</small>',
         '<a href="' + runLink(task.runId) + '">' + escape(task.workflow) + '</a>',
@@ -1644,6 +1765,12 @@ async function queueDetails(root, key) {
       offset = 0;
       refresh().catch(error => announce(error.message));
     });
+    if (transport && !transport.applied && pendingChecks++ < 3) {
+      setTimeout(() => {
+        if (root.isConnected && request === sequence) refresh().catch(error => announce(error.message));
+      }, 1200);
+    }
+    action(root, "configure-transport", async () => transportModal(key, await api(transportPath(key))));
     action(root, "pause-queue", () => {
       const pause = !info.pause;
       const title = pause ? "Pausar fila" : "Retomar fila";
@@ -1900,16 +2027,16 @@ async function route() {
       case "projects": await projectsView(root, name); break;
       case "workflows":
         if (name === "new" && (!second || second === "project" && third) && isAdmin()) {
-          const projects = await api("/api/projects");
+          const [projects, extensions] = await Promise.all([api("/api/projects"), api("/api/extensions")]);
           if (third && !projects.some(project => project.id === third)) throw new Error("Projeto não encontrado.");
-          if (root.isConnected) showBuilder(root, null, editorUI(), undefined, projects, third || "");
+          if (root.isConnected) showBuilder(root, null, editorUI(extensions), undefined, projects, third || "");
         } else if (name === "edit" && third && isAdmin()) {
-          const [existing, versions, projects] = await Promise.all([
+          const [existing, versions, projects, extensions] = await Promise.all([
             api(workflowPath({ name: second, version: third })),
             api("/api/workflows/" + segment(second) + "/versions").catch(() => null),
-            api("/api/projects"),
+            api("/api/projects"), api("/api/extensions"),
           ]);
-          if (root.isConnected) showBuilder(root, existing, editorUI(), versions?.nextVersion ?? ((versions?.items?.[0]?.version ?? existing.version) + 1),
+          if (root.isConnected) showBuilder(root, existing, editorUI(extensions), versions?.nextVersion ?? ((versions?.items?.[0]?.version ?? existing.version) + 1),
             projects, workflowProject(projects, second)?.id || "");
         } else await (name ? workflow(root, name, second) : workflows(root));
         break;

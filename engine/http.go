@@ -210,6 +210,12 @@ func (a *api) router() http.Handler {
 		{"GET /api/human-tasks", a.humanInbox},
 		{"POST /api/tasks/{id}/resolve", a.resolveHuman},
 		{"GET /api/workers", a.workers},
+		{"GET /api/extensions", a.extensions},
+		{"POST /api/worker/extension", a.extensionHTTP},
+		{"GET /api/settings", a.listSettings},
+		{"PUT /api/settings/{name}", a.putSetting},
+		{"DELETE /api/settings/id/{id}", a.deleteSetting},
+		{"POST /api/worker/tasks/{id}/settings", a.resolveSettingsHTTP},
 		{"GET /api/worker-credentials", a.workerCredentials},
 		{"POST /api/worker-credentials", a.createWorkerCredential},
 		{"GET /api/worker-credentials/{id}", a.getWorkerCredential},
@@ -217,6 +223,9 @@ func (a *api) router() http.Handler {
 		{"GET /api/queues", a.queues},
 		{"GET /api/queues/{queue}", a.queueOverview},
 		{"PUT /api/queues/{queue}/pause", a.setQueuePause},
+		{"GET /api/queues/{queue}/transport", a.queueTransport},
+		{"PUT /api/queues/{queue}/transport", a.queueTransport},
+		{"POST /api/queues/{queue}/transport/test", a.queueTransport},
 		{"GET /api/queues/{queue}/tasks", a.queueTasks},
 		{"GET /api/events", a.events},
 		{"GET /api/events/search", a.searchEvents},
@@ -509,22 +518,27 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 
 	var run *Run
 	var status = 201
-	update := a.store.updateActive
+	idKey := ""
 	if key != "" {
-		update = a.store.update
+		idKey = fmt.Sprintf("%s/%d/%s", name, v, key)
 	}
-	err := update(func(s *State) error {
-		idKey := fmt.Sprintf("%s/%d/%s", name, v, key)
-		if key != "" && s.Idempotency[idKey] != "" {
-			run = s.Runs[s.Idempotency[idKey]]
-			if run != nil {
-				if run.StartFingerprint != "" && run.StartFingerprint != fingerprint {
-					return problem(409, "a chave já foi usada com outra entrada")
-				}
-				status = 200
-				return nil
+	apply := func(s *State, lookup startLookup) error {
+		if key != "" {
+			prior, found, err := lookup(idKey)
+			if err != nil {
+				return err
 			}
-			return problem(410, "a execução associada à chave de idempotência foi removida")
+			if found {
+				run = prior
+				if run != nil {
+					if run.StartFingerprint != "" && run.StartFingerprint != fingerprint {
+						return problem(409, "a chave já foi usada com outra entrada")
+					}
+					status = 200
+					return nil
+				}
+				return problem(410, "a execução associada à chave de idempotência foi removida")
+			}
 		}
 		d, ok := s.definition(name, v, false)
 		if !ok {
@@ -543,7 +557,11 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 		s.advance(run, now)
 		s.audit(actor, "run.start", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), run.ID)
 		return nil
-	})
+	}
+	if handled, err := a.store.startIndependent(name, v, idKey, func(s *State) error { return apply(s, s.lookupStart) }); handled || err != nil {
+		return run, status, err
+	}
+	err := a.store.updateStart(apply)
 	return run, status, err
 }
 
@@ -692,6 +710,9 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 			return problem(404, "tarefa não encontrada")
 		}
 		now := time.Now().UTC()
+		if task.Approval != nil {
+			return problem(403, "decisão reservada à extensão")
+		}
 		if (task.Type != "HUMAN" && task.Type != "YIELD") || task.Status != "WAITING" || run.Status != "RUNNING" || (task.Deadline != nil && !now.Before(*task.Deadline)) {
 			return problem(409, "tarefa não está aguardando decisão")
 		}
@@ -730,10 +751,11 @@ func (a *api) resolveHuman(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	var data struct {
-		Worker string `json:"workerId"`
-		Domain string `json:"domain"`
-		Count  int    `json:"count"`
-		Wait   int    `json:"waitMs"`
+		Worker   string `json:"workerId"`
+		Domain   string `json:"domain"`
+		Count    int    `json:"count"`
+		Wait     int    `json:"waitMs"`
+		Notified bool   `json:"notified"`
 	}
 	if err := decode(w, r, &data); err != nil {
 		return err
@@ -745,9 +767,27 @@ func (a *api) poll(w http.ResponseWriter, r *http.Request) error {
 	if data.Wait < 0 || data.Wait > 10000 {
 		return problem(400, "waitMs fora do intervalo de 0 a 10000")
 	}
-	claims, err := a.waitForClaims(r.Context(), r.PathValue("queue"), data.Domain, data.Worker, data.Count, false, time.Duration(data.Wait)*time.Millisecond)
+	ctx := r.Context()
+	if data.Notified {
+		if data.Wait != 0 || batch {
+			return problem(400, "uma notificação exige reserva individual sem espera")
+		}
+		actor := principalIn(ctx)
+		actor.Worker.notified = true
+		ctx = context.WithValue(ctx, principalContextKey{}, actor)
+	}
+	claims, err := a.waitForClaims(ctx, r.PathValue("queue"), data.Domain, data.Worker, data.Count, false, time.Duration(data.Wait)*time.Millisecond)
 	if err != nil {
 		return err
+	}
+	if data.Notified {
+		if stats := a.store.notificationSnapshot()[queueKey(r.PathValue("queue"), data.Domain)]; stats != nil {
+			if len(claims) > 0 {
+				stats.claimed.Add(1)
+			} else {
+				stats.stale.Add(1)
+			}
+		}
 	}
 	if batch {
 		respond(w, 200, claims)
@@ -848,7 +888,10 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 		s.advance(run, now)
 		return nil
 	}
-	err := a.store.updateActive(handle)
+	if handled, err := a.store.settleIndependent(id, actingWorker(ctx), handle); handled || err != nil {
+		return err
+	}
+	err := a.store.updateExecution(handle)
 	if a.store.pg != nil && errors.Is(err, cachedMiss) {
 		err = a.store.update(handle)
 	}
@@ -870,7 +913,20 @@ func (a *api) workers(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) queues(w http.ResponseWriter, r *http.Request) error {
-	return a.showActive(w, func(s *State) any { return queueDetails(s) })
+	return a.showActive(w, func(s *State) any {
+		queues := queueDetails(s)
+		for key := range a.store.transportDefaults {
+			if queues[key] == nil {
+				queues[key] = map[string]int{"queued": 0, "running": 0, "delayed": 0}
+			}
+		}
+		for key, counts := range queues {
+			if a.store.effectiveTransport(s, key).Mode == "jetstream" {
+				counts["jetstream"] = 1
+			}
+		}
+		return queues
+	})
 }
 
 func (a *api) events(w http.ResponseWriter, r *http.Request) error {

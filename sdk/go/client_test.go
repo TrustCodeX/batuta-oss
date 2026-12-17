@@ -146,3 +146,74 @@ func TestExecutionGraphWaitAndSignal(t *testing.T) {
 		t.Fatalf("%+v %v", signal, err)
 	}
 }
+
+func TestWakeupClaim(t *testing.T) {
+	for _, status := range []int{200, 204, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var m map[string]any
+			if json.NewDecoder(r.Body).Decode(&m) != nil || m["waitMs"] != float64(0) || m["notified"] != true {
+				t.Error("expected immediate claim")
+			}
+			w.WriteHeader(status)
+			if status == 200 {
+				w.Write([]byte(`{"task":{"id":"reserved"}}`))
+			}
+		}))
+		c, err := New(srv.URL, "example", srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		settled, reported := false, false
+		config := WorkerConfig{Queue: "stock", WorkerID: "test", OnError: func(error) { reported = true }, WaitForWork: func(context.Context) (func(bool) error, error) {
+			return func(ack bool) error {
+				settled = true
+				if ack != (status < 300) {
+					t.Error("wrong disposition")
+				}
+				return errors.New("lost broker ack")
+			}, nil
+		}}
+		claim, err := c.nextClaim(context.Background(), config)
+		srv.Close()
+		if !settled || !reported || (err != nil) != (status >= 300) || (claim != nil) != (status == 200) {
+			t.Fatal(status, claim, err)
+		}
+	}
+}
+
+func TestIdleNotificationWorkerCancelsWithoutHTTP(t *testing.T) {
+	c, err := New("http://localhost", "example", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("unexpected HTTP poll")
+		return nil, errors.New("unexpected poll")
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waiting := make(chan struct{}, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- c.RunWorker(ctx, WorkerConfig{WorkerID: "idle", Queue: "stock", Concurrency: 2, WaitForWork: func(ctx context.Context) (func(bool) error, error) {
+			waiting <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}, func(context.Context, Claim) (Object, error) { return nil, errors.New("unexpected claim") })
+	}()
+	for range 2 {
+		select {
+		case <-waiting:
+		case <-time.After(3 * time.Second):
+			t.Fatal("worker did not wait")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker failed to stop")
+	}
+}

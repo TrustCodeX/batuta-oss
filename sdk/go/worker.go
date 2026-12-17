@@ -10,7 +10,13 @@ import (
 
 type Handler func(context.Context, Claim) (Object, error)
 
+// WaitForWork blocks until a queue hint arrives. The returned callback
+// acknowledges the hint if claimed or stale, and retries on poll failure.
+// Both functions must support concurrent workers and cancellation.
+type WaitForWork func(context.Context) (settle func(ack bool) error, err error)
+
 type WorkerConfig struct {
+	WaitForWork       WaitForWork
 	Queue             string
 	Domain            string
 	WorkerID          string
@@ -53,7 +59,7 @@ func (c *Client) RunWorker(ctx context.Context, config WorkerConfig, handler Han
 			defer wg.Done()
 			delay := 250 * time.Millisecond
 			for groupContext.Err() == nil {
-				claim, err := c.Poll(groupContext, config.Queue, config.Domain, config.WorkerID, config.PollWait)
+				claim, err := c.nextClaim(groupContext, config)
 				if err != nil {
 					var remote *APIError
 					if errors.As(err, &remote) && (remote.Status == http.StatusUnauthorized || remote.Status == http.StatusForbidden || remote.Status == http.StatusBadRequest) {
@@ -175,4 +181,21 @@ func sleep(ctx context.Context, duration time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+func (c *Client) nextClaim(ctx context.Context, cfg WorkerConfig) (*Claim, error) {
+	if cfg.WaitForWork == nil {
+		return c.Poll(ctx, cfg.Queue, cfg.Domain, cfg.WorkerID, cfg.PollWait)
+	}
+	settle, err := cfg.WaitForWork(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if settle == nil {
+		return nil, errors.New("missing notification callback")
+	}
+	claim, err := c.poll(ctx, cfg.Queue, cfg.Domain, cfg.WorkerID, 0, true)
+	// A lost broker ACK must never discard an already acquired lease.
+	cfg.report(settle(err == nil))
+	return claim, err
 }

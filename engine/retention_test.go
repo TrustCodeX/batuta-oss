@@ -12,11 +12,31 @@ import (
 	"time"
 )
 
-func TestRunDeletionArchivesBeforeRemovingAndProtectsRelatedRuns(t *testing.T) {
-	store, err := openStore("")
-	if err != nil {
-		t.Fatal(err)
+func testRetentionStores(t *testing.T, check func(*testing.T, *Store)) {
+	for _, backend := range []string{"file", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			var store *Store
+			var err error
+			if backend == "postgres" {
+				_, dsn := notificationDB(t)
+				store, err = openPostgres(dsn, "")
+			} else {
+				store, err = openStore("")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.close()
+			check(t, store)
+		})
 	}
+}
+
+func TestRunDeletionArchivesBeforeRemovingAndProtectsRelatedRuns(t *testing.T) {
+	testRetentionStores(t, checkRunDeletionArchivesBeforeRemovingAndProtectsRelatedRuns)
+}
+
+func checkRunDeletionArchivesBeforeRemovingAndProtectsRelatedRuns(t *testing.T, store *Store) {
 	store.retentionDir = t.TempDir()
 	handler := (&api{store, testAdmin, testWorker}).router()
 	call(t, handler, "PUT", "/api/workflows/cleanup/1", testAdmin, `{"steps":[{"id":"step","type":"SET","input":{"result":"preserved"}}]}`, 201)
@@ -98,10 +118,10 @@ func readDeletionExport(t *testing.T, dir, name string) deletionExport {
 }
 
 func TestRetentionExportsOnlyExpiredCompleteFamilies(t *testing.T) {
-	store, err := openStore("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testRetentionStores(t, checkRetentionExportsOnlyExpiredCompleteFamilies)
+}
+
+func checkRetentionExportsOnlyExpiredCompleteFamilies(t *testing.T, store *Store) {
 	store.retentionDir = t.TempDir()
 	now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 	cutoff := now.AddDate(0, 0, -90)

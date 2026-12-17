@@ -1,0 +1,71 @@
+BEGIN
+Result (actual time=9.216..9.218 rows=1 loops=1)
+  Buffers: shared hit=5974
+  InitPlan 2
+    ->  Aggregate (actual time=9.211..9.213 rows=1 loops=1)
+          Buffers: shared hit=5974
+          CTE active
+            ->  Seq Scan on batuta_record (actual time=2.262..8.954 rows=4 loops=1)
+                  Filter: ((bucket = 'runs'::text) AND (COALESCE((payload ->> 'status'::text), ''::text) <> ALL ('{COMPLETED,FAILED,CANCELED,TIMED_OUT,SKIPPED}'::text[])))
+                  Rows Removed by Filter: 31229
+                  Buffers: shared hit=5925
+          ->  HashAggregate (actual time=9.087..9.090 rows=2 loops=1)
+                Group Key: active.bucket
+                Batches: 1  Memory Usage: 96kB
+                Buffers: shared hit=5974
+                ->  Append (actual time=2.268..9.013 rows=5 loops=1)
+                      Buffers: shared hit=5974
+                      ->  CTE Scan on active (actual time=2.268..8.963 rows=4 loops=1)
+                            Buffers: shared hit=5925
+                      ->  Hash Semi Join (actual time=0.014..0.014 rows=0 loops=1)
+                            Hash Cond: ((batuta_record_1.payload ->> 'parentId'::text) = active_1.record_key)
+                            Buffers: shared hit=1
+                            ->  Index Scan using batuta_finished_children on batuta_record batuta_record_1 (actual time=0.013..0.013 rows=0 loops=1)
+                                  Buffers: shared hit=1
+                            ->  Hash (never executed)
+                                  ->  CTE Scan on active active_1 (never executed)
+                      ->  Index Scan using batuta_scheduler_records on batuta_record batuta_record_2 (actual time=0.017..0.034 rows=1 loops=1)
+                            Filter: (bucket <> 'workers'::text)
+                            Rows Removed by Filter: 100
+                            Buffers: shared hit=48
+Planning:
+  Buffers: shared hit=249
+Planning Time: 1.116 ms
+Execution Time: 9.335 ms
+SET
+Result (actual time=0.185..0.186 rows=1 loops=1)
+  Buffers: shared hit=80
+  InitPlan 2
+    ->  Aggregate (actual time=0.185..0.185 rows=1 loops=1)
+          Buffers: shared hit=80
+          CTE active
+            ->  Bitmap Heap Scan on batuta_record (actual time=0.024..0.031 rows=4 loops=1)
+                  Recheck Cond: ((bucket = 'runs'::text) AND (COALESCE((payload ->> 'status'::text), ''::text) <> ALL ('{COMPLETED,FAILED,CANCELED,TIMED_OUT,SKIPPED}'::text[])))
+                  Heap Blocks: exact=22
+                  Buffers: shared hit=31
+                  ->  Bitmap Index Scan on batuta_active_runs (actual time=0.016..0.016 rows=36 loops=1)
+                        Buffers: shared hit=9
+          ->  HashAggregate (actual time=0.108..0.110 rows=2 loops=1)
+                Group Key: active.bucket
+                Batches: 1  Memory Usage: 96kB
+                Buffers: shared hit=80
+                ->  Append (actual time=0.026..0.059 rows=5 loops=1)
+                      Buffers: shared hit=80
+                      ->  CTE Scan on active (actual time=0.026..0.037 rows=4 loops=1)
+                            Buffers: shared hit=31
+                      ->  Hash Semi Join (actual time=0.003..0.004 rows=0 loops=1)
+                            Hash Cond: ((batuta_record_1.payload ->> 'parentId'::text) = active_1.record_key)
+                            Buffers: shared hit=1
+                            ->  Index Scan using batuta_finished_children on batuta_record batuta_record_1 (actual time=0.003..0.003 rows=0 loops=1)
+                                  Buffers: shared hit=1
+                            ->  Hash (never executed)
+                                  ->  CTE Scan on active active_1 (never executed)
+                      ->  Index Scan using batuta_scheduler_records on batuta_record batuta_record_2 (actual time=0.005..0.017 rows=1 loops=1)
+                            Filter: (bucket <> 'workers'::text)
+                            Rows Removed by Filter: 100
+                            Buffers: shared hit=48
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.325 ms
+Execution Time: 0.267 ms
+ROLLBACK
