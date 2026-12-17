@@ -50,11 +50,12 @@ func TestPostgresRevisionMetrics(t *testing.T) {
 	}
 	text := revisionScrape(t, s)
 	for _, want := range []string{
-		`mode="update",operation="(*api).conductorLogs",outcome="committed",scope="full"} 1`,
-		`operation="(*api).conductorUpdate",outcome="rolled_back",scope="full"} 1`,
+		`mode="key_share",operation="(*api).conductorLogs",outcome="committed",scope="conductor_log"} 1`,
+		`operation="(*api).conductorUpdate",outcome="rolled_back",scope="conductor_update"} 1`,
 		`mode="key_share",operation="queue_claim",outcome="committed",scope="queue"} 1`,
 		`operation="(*api).startWorkflow",outcome="committed",scope="start"} 1`,
-		`operation="extension_register",outcome="committed",scope="active"} 2`,
+		`operation="extension_register",outcome="committed",scope="active"} 1`,
+		`operation="(*api).extension",outcome="committed",scope="extension_register"} 1`,
 		`operation="retention",outcome="committed",scope="retention"} 1`,
 		`phase="callback"`, `phase="persist"`, `phase="prepare"`, `phase="hold"`, `phase="publish"`, `phase="wait"`, `phase="finalize"`,
 	} {

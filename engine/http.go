@@ -408,7 +408,7 @@ func (a *api) getDefinition(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.show(w, func(s *State) any {
+	return a.showActive(w, func(s *State) any {
 		d, ok := s.definition(r.PathValue("name"), v, true)
 		if !ok {
 			return nil
@@ -433,7 +433,7 @@ func (a *api) putDefinition(w http.ResponseWriter, r *http.Request) error {
 	if err = validate(d); err != nil {
 		return problem(400, err.Error())
 	}
-	err = a.store.update(func(s *State) error {
+	err = a.store.updateExecution(func(s *State) error {
 		if s.Definitions[d.Name] == nil {
 			s.Definitions[d.Name] = map[int]Definition{}
 		}
@@ -467,7 +467,7 @@ func (a *api) archive(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = a.store.update(func(s *State) error {
+	err = a.store.updateExecution(func(s *State) error {
 		d, ok := s.definition(r.PathValue("name"), v, true)
 		if !ok {
 			return problem(404, "workflow não encontrado")

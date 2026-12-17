@@ -58,7 +58,13 @@ func (a *api) workerPrincipal(provided string) (principal, error) {
 	}
 	digest := cookieDigest(provided)
 	var authorized bool
-	if _, err := a.store.readActive(func(s *State) any {
+	if a.store.pg != nil {
+		var err error
+		authorized, err = a.store.pg.authorizeWorker(id, digest)
+		if err != nil {
+			return principal{}, err
+		}
+	} else if _, err := a.store.readActive(func(s *State) any {
 		authorized = isWorkerCredentialActive(s.WorkerCredentials[id], digest, time.Now())
 		return nil
 	}); err != nil {
@@ -108,7 +114,7 @@ func (a *api) workerCredentials(w http.ResponseWriter, r *http.Request) error {
 		return problem(400, "status de credencial inválido")
 	}
 	now := time.Now()
-	return a.show(w, func(s *State) any {
+	return a.showActive(w, func(s *State) any {
 		items := []workerCredentialInfo{}
 		for _, credential := range s.WorkerCredentials {
 			status := "active"
@@ -132,7 +138,7 @@ func (a *api) workerCredentials(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) getWorkerCredential(w http.ResponseWriter, r *http.Request) error {
-	return a.show(w, func(s *State) any {
+	return a.showActive(w, func(s *State) any {
 		credential, ok := s.WorkerCredentials[r.PathValue("id")]
 		if !ok {
 			return nil
@@ -174,7 +180,7 @@ func (a *api) createWorkerCredential(w http.ResponseWriter, r *http.Request) err
 	secret := workerTokenPrefix + id + "." + secretID()
 	now := time.Now().UTC()
 	info := workerCredentialInfo{ID: id, Name: request.Name, Grants: request.Grants, CreatedAt: now, CreatedBy: authenticatedPrincipal(r).actorLabel(), ExpiresAt: now.Add(ttl)}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateExecution(func(s *State) error {
 		for _, credential := range s.WorkerCredentials {
 			if credential.Name == request.Name && credential.RevokedAt == nil && now.Before(credential.ExpiresAt) {
 				return problem(409, "nome já usado por uma credencial ativa")
@@ -201,7 +207,7 @@ func (a *api) createWorkerCredential(w http.ResponseWriter, r *http.Request) err
 
 func (a *api) revokeWorkerCredential(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateExecution(func(s *State) error {
 		value, ok := s.WorkerCredentials[id]
 		if !ok {
 			return problem(404, "credencial de worker não encontrada")

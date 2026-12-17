@@ -75,6 +75,7 @@ func ensureHistoryIndexes(db *sql.DB) error {
 		}
 	}
 	for _, idx := range []struct{ name, definition string }{
+		{"batuta_task_ids_v1", `USING gin ((` + taskIDs + `) jsonb_path_ops) WHERE bucket='runs'`},
 		{"batuta_expiry_v1", `(` + expiryStamp + `,record_key) WHERE bucket='runs' AND payload->>'status' IN ` + terminalSQL},
 		{"batuta_backlinks_v1", `USING gin(batuta_links_v1(payload)) WHERE bucket='runs' AND cardinality(batuta_links_v1(payload))>0`},
 		{"batuta_start_v1", `(` + startOrder + ` DESC NULLS LAST, record_key COLLATE "C") WHERE bucket='runs'`},

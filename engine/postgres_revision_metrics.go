@@ -34,7 +34,7 @@ func newRevisionMetrics() *revisionMetrics {
 			Name: "batuta_revision_phase_seconds", Help: "Client-side revision transaction phase durations. Hold includes finalization and overlaps work phases.",
 			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5},
 		}, append(labels, "phase")),
-		transactions: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "batuta_revision_transactions_total", Help: "Revision lock attempts by transaction outcome."}, append(labels, "outcome")),
+		transactions: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "batuta_revision_transactions_total", Help: "Revision transactions by outcome, including failed snapshot preparation."}, append(labels, "outcome")),
 		reloads:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "batuta_revision_reloads_total", Help: "Snapshots reloaded after a concurrent revision change."}, labels),
 	}
 }
@@ -105,11 +105,21 @@ func (r *revisionTrace) finish() {
 			}
 		}
 	}
-	// Empty retention sweeps and failed snapshot reads never requested a lock.
+	op, _, _ := strings.Cut(r.caller, ".func")
 	if r.requested.IsZero() {
+		// Empty retention sweeps intentionally skip acquisition. Snapshot
+		// mutations only return before lock acquisition if preparation failed.
+		if r.scope == "retention" {
+			return
+		}
+		prepare := r.finished.Sub(r.started) - r.finalize
+		r.metrics.transactions.WithLabelValues(op, r.scope, "none", "prepare_error").Inc()
+		r.metrics.seconds.WithLabelValues(op, r.scope, "none", "prepare").Observe(prepare.Seconds())
+		if prepare >= slowRevision {
+			log.Printf("postgres revision operation=%s scope=%s mode=none outcome=prepare_error prepare=%s finalize=%s", r.caller, r.scope, prepare, r.finalize)
+		}
 		return
 	}
-	op, _, _ := strings.Cut(r.caller, ".func")
 	r.metrics.transactions.WithLabelValues(op, r.scope, r.mode, r.outcome).Inc()
 	observe := func(phase string, elapsed time.Duration) {
 		r.metrics.seconds.WithLabelValues(op, r.scope, r.mode, phase).Observe(elapsed.Seconds())

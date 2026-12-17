@@ -202,7 +202,7 @@ func (a *api) extension(ctx context.Context, req *rpc.ExtensionRequest) (*rpc.Ex
 	case "register", "claim", "delivered", "vote":
 		operation = "extension_" + req.Op
 	}
-	err := a.store.updateState(operation, func(s *State) error {
+	apply := func(s *State) error {
 		now := time.Now().UTC()
 		if !isWorkerCredentialActive(s.WorkerCredentials[caller.ID], caller.Digest, now) {
 			return problem(403, "credencial inativa")
@@ -248,8 +248,16 @@ func (a *api) extension(ctx context.Context, req *rpc.ExtensionRequest) (*rpc.Ex
 		default:
 			return problem(400, "operação desconhecida")
 		}
-	}, true)
-	if err != nil {
+	}
+	if req.Op == "register" {
+		if handled, err := a.store.refreshInstallation(caller, apply); handled || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			return result, nil
+		}
+	}
+	if err := a.store.updateState(operation, apply, true); err != nil {
 		return nil, err
 	}
 	return result, nil
