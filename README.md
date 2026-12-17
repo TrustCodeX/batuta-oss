@@ -35,7 +35,11 @@ Acompanhe o grafo ao vivo. Quando **aprovar** estiver aguardando, abra o nó e r
 
 ## Definições e execução
 
-Abra uma definição e escolha **Editar no construtor**. Clique num nó para editar a etapa ou no **+** de uma ligação para inserir outra etapa. O painel de edição aceita parâmetros tipados, referências, listas e objetos. O nó **SWITCH** mostra uma saída por caso e uma saída padrão. Use o **+** ao lado de uma saída vazia para começar esse ramo. O grafo da execução destaca a saída escolhida e dá acesso às tentativas e logs. O **JOIN** mostra suas entradas, o **DO_WHILE** mostra as etapas do corpo e o **FORK_JOIN_DYNAMIC** lista os ramos gerados e seus links durante a execução.
+Em um novo workflow, use **Escolher primeira etapa**. Para editar uma definição, abra **Editar no construtor**. Clique no **+** de uma ligação para inserir uma etapa conectada ou em **+ Adicionar** para criar uma etapa independente. Busque pela ação, pelo aplicativo ou pelo código do nó, como `SWITCH`. As setas percorrem a lista, **Enter** escolhe uma opção e **Esc** fecha o seletor sem alterar o fluxo.
+
+Selecione um nó e use **Trocar tipo** para mudar sua ação. O editor sugere um ID para cada nova etapa. Em **Aguardar um tempo**, escolha a unidade da duração. Em **Chamar uma API**, defina o método e a URL. O painel também aceita parâmetros tipados, referências, listas e objetos. Use **Aplicar alterações** para atualizar o diagrama e **Publicar versão** para salvar o workflow.
+
+O nó **Escolher um caminho** (`SWITCH`) mostra uma saída por caso e uma saída padrão. Use o **+** ao lado de uma saída vazia para começar esse ramo. O grafo da execução destaca a saída escolhida e dá acesso às tentativas e logs. O **JOIN** mostra suas entradas, o **DO_WHILE** mostra as etapas do corpo e o **FORK_JOIN_DYNAMIC** lista os ramos gerados e seus links durante a execução.
 
 Use a alça do nó para arrastar ou mova-o com as setas do teclado. **Organizar automaticamente** recalcula a disposição. **Publicar versão** salva as posições dessa versão junto com a definição. O arquivo [triagem-visual.json](examples/triagem-visual.json) combina recorte por canal, fork/join e repetição. Cole o conteúdo em **Workflows → Publicar JSON** e inicie com `{"canal":"expresso"}`, `{"canal":"normal"}` ou outro valor para usar o padrão.
 

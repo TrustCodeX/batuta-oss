@@ -486,7 +486,13 @@ const flowNodeKinds = {
 const flowPortLabel = (selector, port) =>
   port === "continue" ? "Continuação" : port === -1 ? "Padrão" : selector.cases[port] || "Texto vazio";
 
-function flowNodeDetail(step, task) {
+function flowNodeDetail(step, task, editing) {
+  if (editing && !step.extension) {
+    if (step.type === "HUMAN") return "";
+    if (step.type === "AGENT") return step.queue || "";
+    if (step.type === "WAIT_SIGNAL") return step.signal || "";
+    if (step.type === "TERMINATE" && !step.input?.status) return "";
+  }
   if (step.extension?.channels) return "Aprovação · " + step.extension.channels.map(ch => ch.id).join(" + ");
   if (step.extension) return step.extension.id + " · " + step.extension.action + " · v" + step.extension.version;
   switch (step.type) {
@@ -663,9 +669,10 @@ function graph(d, tasks = null, editor = null, runID = null, existing = null) {
     const attempts = tasks?.[step.id] || [];
     const latest = attempts.at(-1);
     const status = latest?.status || (tasks ? "PENDING" : "");
-    const detail = flowNodeDetail(step, latest);
+    const detail = flowNodeDetail(step, latest, editor);
     const join = step.type === "JOIN" || step.type === "EXCLUSIVE_JOIN";
-    const info = '<strong>' + escape(step.id) + '</strong><small>' + escape(step.type + (detail ? " · " + detail : "")) + '</small>' +
+    const label = editor?.nodeName?.(step) || step.type;
+    const info = '<strong>' + escape(step.id) + '</strong><small>' + escape(label + (detail && detail !== label ? " · " + detail : "")) + '</small>' +
       (!join && step.after?.length ? '<small class="flow-dependencies">Após ' + escape(step.after.join(", ")) + '</small>' : "") +
       (!join && step.afterAny?.length ? '<small class="flow-dependencies">Após qualquer ' + escape(step.afterAny.join(", ")) + '</small>' : "") +
       (virtual ? branchNames(step).slice(0, 2) : branchNames(step)).map(name => '<small class="flow-branch">' + escape(name) + '</small>').join("") +

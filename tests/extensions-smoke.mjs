@@ -50,15 +50,19 @@ try {
   await page.getByRole("row").filter({ has: page.getByText(name, { exact: true }) }).getByText("Conectada").waitFor();
   await page.goto(base + "/#/workflows/new");
   await page.getByLabel("Nome do workflow", { exact: true }).fill(name);
-  const select = page.locator('#builder-step select[name="type"]');
-  await select.selectOption(credential.id + "/send");
+  await button("Trocar tipo").click();
+  const picker = page.locator(".node-picker");
+  await picker.getByRole("combobox").fill("chat mensagem");
+  await picker.getByRole("option", { name: /Chat · Enviar mensagem/ }).click();
   await page.getByLabel("Mensagem *", { exact: true }).fill("Olá");
-  await select.selectOption(credential.id + "/approve");
+  await button("Trocar tipo").click();
+  await button("Integrações").click();
+  await picker.getByRole("option", { name: /Chat · Solicitar aprovação/ }).click();
   await page.getByLabel("Solicitação *", { exact: true }).fill("Liberar deploy?");
   await page.getByLabel("ID do workspace").fill("T1");
   await page.getByLabel("IDs dos aprovadores").fill("U1, U2");
   await page.getByLabel("Política de aprovação").selectOption("majority");
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   assert.equal(await page.getByLabel("Solicitação *", { exact: true }).inputValue(), "Liberar deploy?");
   await button("Adicionar canal").click();
   await button("Remover canal").click();
@@ -67,7 +71,7 @@ try {
   await page.getByLabel("Motivo *", { exact: true }).fill("Testar");
   await page.getByLabel("ID do workspace").last().fill("T1");
   await page.getByLabel("IDs dos aprovadores").last().fill("U1");
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   assert.equal(await page.getByLabel("Motivo *", { exact: true }).inputValue(), "Testar");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 880 });

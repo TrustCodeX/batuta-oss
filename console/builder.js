@@ -1,11 +1,6 @@
 import { switchCaseIndex } from "./flow.js";
 import { bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
-
-const types = [
-  "SET", "WORKER", "AGENT", "DYNAMIC", "SWITCH", "DO_WHILE", "FORK_JOIN_DYNAMIC", "JOIN", "EXCLUSIVE_JOIN", "DECISION_JOIN",
-  "WAIT", "SUB_WORKFLOW", "START_WORKFLOW", "SET_VARIABLE", "INLINE", "JSON_JQ_TRANSFORM", "JSON_LOGIC",
-  "HUMAN", "YIELD", "WAIT_SIGNAL", "EVENT", "PUBLISH_EVENT", "HTTP", "NATS_PUBLISH", "KAFKA_PUBLISH", "NOOP", "TERMINATE",
-];
+import { chooseNode, nodeCatalog, nodeIcon, nodeID } from "./nodes.js";
 
 const defaults = {
   WORKER: { queue: "processar" },
@@ -177,17 +172,22 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   for (const { credential, manifest, name, online } of ui.extensions || []) {
     for (const action of manifest.actions) {
       const binding = { credential, id: manifest.id, version: manifest.version, action: action.id };
-      const label = manifest.name + " · " + action.label + " (" + name + ", v" + manifest.version + ")" + (online ? "" : " · offline");
-      actions.set(credential + "/" + action.id, { binding, label, ...action });
+      const title = manifest.name + " · " + action.label + " (" + name + ", v" + manifest.version + ")" + (online ? "" : " · offline");
+      actions.set(credential + "/" + action.id, { ...action, binding, title, provider: manifest.name, installation: name, online });
     }
   }
+  const catalog = nodeCatalog(actions);
   const channels = binding => binding.channels || [binding];
   const channelKey = ch => ch.credential + "/" + ch.action;
   const kind = step => step.extension ? channelKey(channels(step.extension)[0]) : step.type;
+  const nodeFor = step => catalog.get(kind(step)) || {
+    name: step.extension ? channels(step.extension)[0].id : step.type, group: "integration", icon: "box",
+    description: "Instalação indisponível. Escolha outra ação para continuar.",
+  };
   const humanActions = [...actions].filter(([, action]) => action.type === "HUMAN");
   function channelRow(ch, primary = false) {
     const key = ch ? channelKey(ch) : "";
-    const choices = humanActions.map(([value, action]) => [value, action.label]);
+    const choices = humanActions.map(([value, action]) => [value, action.title]);
     if (key && !actions.has(key)) choices.push([key, ch.id + " · indisponível"]);
     return '<div data-channel class="stack">' + (primary ? "" :
       '<label>Canal adicional<select name="extChannel">' + options([["", "Selecione a instalação"], ...choices], key) +
@@ -213,6 +213,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   let steps = draft.steps;
   let index = 0;
   let renderedStep;
+  // Only IDs suggested in this draft can follow a change of action.
+  const suggestedIDs = new WeakSet();
 
   const options = (values, current) => values.map(([value, label]) => '<option value="' + escape(value) + '"' +
     (value === current ? " selected" : "") + ">" + escape(label) + '</option>').join("");
@@ -235,7 +237,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     '</div><button class="button" type="button" data-add-workflow-input>+ Entrada</button></div></details>' : "";
 
   root.innerHTML = head(source ? "Editar workflow" : "Criar workflow",
-    "Selecione uma etapa para editar ou use + no grafo para inserir uma nova etapa.",
+    "Clique em uma etapa para editar ou use o + no diagrama para escolher a próxima ação.",
     '<a class="button" href="#/workflows">Voltar</a>' + button("Validar", "validate") + button("Publicar versão", "publish", "primary")) +
     '<div id="builder-error" class="form-error" role="alert" hidden></div>' +
     '<div class="builder-layout" data-builder-view="' + (source ? "diagram" : "workflow") + '">' +
@@ -244,8 +246,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       .map(([view, label, pane]) => '<button type="button" class="button" data-builder-pane="' + view +
         '" aria-pressed="' + (view === (source ? "diagram" : "workflow")) + '" aria-controls="' + pane + '">' + label + '</button>').join("") +
     '</div><div id="builder-scope" class="row builder-scope" hidden></div><div class="builder-grid"><div class="builder-canvas" id="builder-canvas"><div id="builder-graph"></div>' +
-    '<section class="panel"><header class="panel-head"><h2>Etapas</h2>' + button("+ Adicionar", "add") +
-    '</header><div class="panel-body"><input type="search" data-builder-search aria-label="Buscar etapa no editor" placeholder="Buscar etapa" hidden>' +
+    '<section class="panel"><header class="panel-head"><h2>Etapas</h2>' + button("+ Adicionar", "add", "primary") +
+    '</header><div class="panel-body"><input type="search" data-builder-search aria-label="Buscar etapa no editor" placeholder="Buscar etapa ou ação" hidden>' +
     '<div id="builder-list"></div></div></section></div>' +
     '<div id="builder-inspector"><details class="panel builder-workflow" id="builder-workflow" open><summary>Configuração do workflow</summary><form id="builder-meta" class="panel-body stack">' +
     inputField("name", "Nome do workflow", draft.name, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required' + (source ? " readonly" : "")) +
@@ -270,6 +272,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   const viewControls = root.querySelector(".builder-views");
   function showPane(view) {
     workspace.dataset.builderView = view;
+    if (view === "workflow") meta.closest("details").open = true;
     for (const control of viewControls.querySelectorAll("[data-builder-pane]")) {
       control.setAttribute("aria-pressed", String(control.dataset.builderPane === view));
     }
@@ -315,7 +318,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       valueFields(condition.equals, escape) + '<button class="button" type="button" data-remove-condition>Remover condição</button></div>';
   }
 
-  function storeStep(changingType = false) {
+  function storeStep(changingType) {
     const editor = stepRoot.querySelector("form");
     if (!editor) return;
     const current = steps[index];
@@ -328,7 +331,8 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       throw new Error("Confira os campos da etapa atual.");
     }
     const data = new FormData(editor);
-    const id = data.get("id").trim();
+    const suggested = suggestedIDs.has(current) && data.get("id").trim() === current.id;
+    const id = suggested && changingType ? nextID(changingType) : data.get("id").trim();
     if (steps.some((step, i) => step.id === id && i !== index)) throw new Error("Já existe uma etapa com esse ID.");
     const renamedFields = scopes.length || id === current.id ? [] : ["output", "variables"].map(key => {
       const field = meta.querySelector('[data-parameters="' + key + '"]');
@@ -341,6 +345,13 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       id, type: current.type, after: data.getAll("after"), afterAny: data.getAll("afterAny"),
       input: readCollection(editor.querySelector('[data-parameters="input"]')),
     };
+    if (data.has("httpUri")) {
+      const rest = readCollection(editor.querySelector('[data-parameters="http-options"]'));
+      if ("method" in rest || "uri" in rest || "http_request" in next.input) {
+        throw new Error("Use os campos Método e URL da requisição para editar a chamada HTTP.");
+      }
+      next.input.http_request = { ...rest, method: data.get("httpMethod"), uri: data.get("httpUri") };
+    }
     if (current.extension && changingType) {
       for (const field of extensionFields([kind(current), ...data.getAll("extChannel")])) {
         next.input[field.key] = data.get("ext-" + field.key);
@@ -379,6 +390,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       const value = data.get(key);
       if (value !== "") next[key] = attributes?.includes('type="number"') ? Number(value) : value.trim();
     }
+    if (data.has("timeUnit")) next.seconds *= Number(data.get("timeUnit"));
     for (const [key] of [...mainFields, ...commonFields]) {
       if (data.get(key) !== "") next[key] = Number(data.get(key));
     }
@@ -442,6 +454,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         fields.outerHTML = parameterFields(key, key === "output" ? "Saída da execução" : "Variáveis iniciais", contents, escape);
       }
     }
+    if (suggested) suggestedIDs.add(steps[index]);
   }
 
   function protectedFields(step) {
@@ -479,15 +492,15 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   }
 
   function renderStepList() {
-    listSearch.hidden = steps.length <= 100;
+    listSearch.hidden = steps.length <= 6;
     const query = listSearch.hidden ? "" : listSearch.value.trim().toLowerCase();
-    const filtered = steps.filter(step => step.id.toLowerCase().includes(query));
+    const filtered = steps.filter(step => [step.id, nodeFor(step).name, kind(step)].some(value => value.toLowerCase().includes(query)));
     const shown = listSearch.hidden ? filtered : filtered.slice(0, 25);
     list.innerHTML = shown.map(step =>
       '<button type="button" class="builder-item' + (step === steps[index] ? ' selected' : '') + '" data-edit-node="' + escape(step.id) +
-      '"' + (step === steps[index] ? ' aria-current="true"' : '') + '><strong>' + escape(step.id) + '</strong><small>' +
-      escape(actions.get(kind(step))?.label || step.type) + '</small></button>',
-    ).join("") + (filtered.length > shown.length ? '<small>' + shown.length + ' de ' + filtered.length + ' etapas. Refine a busca pelo ID.</small>' :
+      '"' + (step === steps[index] ? ' aria-current="true"' : '') + '>' + nodeIcon(nodeFor(step)) +
+      '<span><strong>' + escape(step.id) + '</strong><small>' + escape(nodeFor(step).name) + '</small></span></button>',
+    ).join("") + (filtered.length > shown.length ? '<small>' + shown.length + ' de ' + filtered.length + ' etapas. Refine a busca.</small>' :
       filtered.length ? "" : '<small>Nenhuma etapa encontrada.</small>');
   }
   listSearch.addEventListener("input", renderStepList);
@@ -501,7 +514,9 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<strong>Corpo do loop · ' + escape(scopes.map(scope => scope.steps[scope.index].id).join(" / ")) + '</strong>' : "";
     const nested = scopes.length > 0;
     graphRoot.innerHTML = panel("Fluxo", graph({ steps, layout: nested ? null : draft.layout }, null,
-      { selected: steps[index].id, movable: !nested }));
+      { selected: steps[index].id, movable: !nested, nodeName: step => nodeFor(step).name }),
+      !source && !nested && steps.length === 1 && steps[0].type === "SET" ?
+        button("Escolher primeira etapa", "change-type") : "");
     for (const detail of graphRoot.querySelectorAll(".flow-node-body")) if (open.has(detail.id)) detail.open = true;
     graphRoot.querySelector("batuta-flow")?.restore(position);
     renderStepList();
@@ -564,8 +579,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       inputField("loop-limit", "Limite de iterações", step.loop.maxIterations || "", 'type="number" min="1" max="1000" placeholder="100"') +
       button("Editar corpo do loop", "enter-loop") + '</fieldset>' : "";
     const selected = actions.get(kind(step));
-    const choices = [...types.map(type => [type, type]), ...Array.from(actions, ([key, item]) => [key, item.label])];
-    if (step.extension && !selected) choices.push([kind(step), step.extension.id + " · instalação indisponível"]);
+    const node = nodeFor(step);
     const otherInputs = { ...step.input };
     const extensionMarkup = extensionFields(step.extension ? channels(step.extension).map(channelKey) : []).map(field => {
       delete otherInputs[field.key];
@@ -578,9 +592,30 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       '<label>Política de aprovação<select name="extPolicy">' + options([["all", "Todos"], ["any", "Qualquer um"], ["majority", "Maioria absoluta"]], step.extension.policy || "all") +
       '</select></label><small>A maioria exige mais da metade de todos os aprovadores. Informe o prazo em segundos.</small>' : "";
     const fields = typeFields[step.type] || [];
-    const settings = step.extension ? '<fieldset class="node-editor-fields stack"><legend>' + escape(selected?.label || "Extensão indisponível") +
-      '</legend><div data-extension-fields class="stack">' + extensionMarkup + '</div>' + approval + '<a href="#/settings/settings" target="_blank" rel="noopener">Configurar variáveis e secrets ↗</a></fieldset>' : step.type === "EVENT" ? eventPicker : fields.length ? '<div class="node-editor-pair">' +
-      fields.map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>' : "";
+    let simpleFields = "";
+    let httpOptions = "";
+    if (step.type === "WAIT" && otherInputs.until === undefined && otherInputs.duration === undefined) {
+      const seconds = step.seconds || 0;
+      const units = [[1, "Segundos"], [60, "Minutos"], [3600, "Horas"], [86400, "Dias"]];
+      const unit = seconds ? units.findLast(([size]) => seconds % size === 0)[0] : 1;
+      simpleFields = '<div class="node-editor-pair">' +
+        inputField("seconds", "Duração", seconds / unit, 'type="number" min="0" max="' + 31536000 / unit + '" required') +
+        '<label>Unidade de tempo<select name="timeUnit">' + options(units, unit) + '</select></label></div>';
+    }
+    // Keep custom request shapes and dynamic methods in the typed editor.
+    const request = otherInputs.http_request;
+    const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+    if (step.type === "HTTP" && typeof request?.uri === "string" && methods.includes(request.method)) {
+      const { method, uri, ...rest } = request;
+      delete otherInputs.http_request;
+      simpleFields = '<div class="node-http"><label>Método<select name="httpMethod">' +
+        options(methods.map(method => [method, method]), method) + '</select></label>' +
+        inputField("httpUri", "URL da requisição", uri, 'spellcheck="false" placeholder="https://…"') + '</div>';
+      httpOptions = parameterFields("http-options", "Outros campos da requisição", rest, escape);
+    }
+    const settings = step.extension ? '<fieldset class="node-editor-fields stack"><legend>' + escape(selected?.title || "Extensão indisponível") +
+      '</legend><div data-extension-fields class="stack">' + extensionMarkup + '</div>' + approval + '<a href="#/settings/settings" target="_blank" rel="noopener">Configurar variáveis e secrets ↗</a></fieldset>' : simpleFields || (step.type === "EVENT" ? eventPicker : fields.length ? '<div class="node-editor-pair">' +
+      fields.map(([key, label, attributes]) => inputField(key, label, step[key], attributes)).join("") + '</div>' : "");
     const checks = (key, title) => '<label class="check"><input type="checkbox" name="' + key + '"' +
       (step[key] ? " checked" : "") + '> ' + title + '</label>';
     const branches = others.flatMap(other => other.selector ?
@@ -588,17 +623,19 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         [other.id + ":-1", other.id + " · Padrão"]] : []);
     const branchSelect = branches.length ? '<label>Ramo de outra decisão<select data-branch-select>' +
       options([["", "Selecione uma decisão"], ...branches], "") + '</select></label>' : "";
-    const inputLabel = step.extension ? "Outras entradas" : "Entrada da etapa";
+    const inputLabel = httpOptions ? "Corpo, cabeçalhos e outras entradas" : step.extension ? "Outras entradas" : "Entrada da etapa";
     stepRoot.innerHTML = '<section class="panel node-editor" aria-labelledby="node-editor-title">' +
-      '<header class="node-editor-head"><h2 id="node-editor-title">Configurar etapa</h2></header>' +
-      '<form class="node-editor-form"><div class="node-editor-body"><div class="node-editor-pair">' +
-      inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required') +
-      '<label>Tipo<select name="type" aria-label="Tipo">' + options(choices, kind(step)) + '</select></label></div>' +
+      '<header class="node-editor-head">' + nodeIcon(node) + '<div><h2 id="node-editor-title" title="' + escape(kind(step)) + '">' +
+      escape(node.name) + '</h2><small>' + escape(node.description) + (node.offline ? " · Offline" : "") + '</small></div>' +
+      button("Trocar tipo", "change-type") + '</header>' +
+      '<form class="node-editor-form"><div class="node-editor-body">' +
+      inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required title="Use letras sem acento, números, hífen ou sublinhado."') +
       settings + decisionEditor + loopEditor + switchEditor + '</div><div class="node-editor-sections">' +
-      section("input", inputLabel, parameterFields("input", inputLabel, otherInputs, escape), true) +
+      section("input", inputLabel, httpOptions + parameterFields("input", inputLabel, otherInputs, escape),
+        step.type === "SET" || step.type === "SET_VARIABLE" || !!Object.keys(otherInputs).length) +
       section("dependencies", "Dependências", others.length ? dependencies("after", "Executar após") +
         dependencies("afterAny", "Executar após qualquer uma") : '<small>Adicione outra etapa para criar dependências.</small>',
-        !!(step.after?.length || step.afterAny?.length)) +
+        step.type === "JOIN" || step.type === "EXCLUSIVE_JOIN") +
       section("conditions", "Condições e ramificações", conditions("when", "Executar quando", step.when ? [step.when] : []) +
         conditions("require", "Exigir também", step.require || []) + branchSelect, !!(step.when || step.require?.length)) +
       section("execution", "Execução e retentativas", '<div class="node-editor-pair">' + numbers(mainFields, step) + '</div>' +
@@ -607,7 +644,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         '<div class="node-editor-pair">' + checks("asyncComplete", "Conclusão assíncrona") + checks("mergeOutputs", "Combinar saídas") + '</div>' +
         parameterFields("options", "Campos específicos do tipo", extra, escape)) +
       '</div><footer class="node-editor-actions">' + button("Remover etapa", "remove", "danger node-editor-subtle") +
-      button("Atualizar grafo", "graph", "primary") + '</footer></form></section>';
+      button("Aplicar alterações", "graph", "primary") + '</footer></form></section>';
     const list = stepRoot.querySelector("[data-channels]");
     if (list) {
       const fieldBox = stepRoot.querySelector("[data-extension-fields]");
@@ -662,6 +699,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
 
   function focusStep() {
     showPane("step");
+    meta.closest("details").open = false;
     if (getComputedStyle(viewControls).display !== "none") {
       const heading = stepRoot.querySelector("h2");
       heading.tabIndex = -1;
@@ -671,13 +709,32 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     }
   }
 
-  function addStep({ from, to, join, branch } = {}) {
-    let count = steps.length + 1;
-    while (steps.some(step => step.id === "etapa-" + count)) count++;
-    const id = "etapa-" + count;
-    const added = { id, type: "SET" };
+  function newStep(key, timeout) {
+    const action = actions.get(key);
+    const type = action?.type || key;
+    const config = structuredClone(defaults[type] || {});
+    if (action) {
+      config.extension = { ...action.binding };
+      if (type === "WORKER") config.queue = action.queue;
+      else config.timeoutSeconds = timeout || 1800;
+    }
+    return { ...config, type };
+  }
+
+  function nextID(key) {
+    const base = nodeID(catalog.get(key).name);
+    const used = new Set(steps.map(step => step.id));
+    let id = base;
+    for (let count = 2; used.has(id); count++) id = base + "-" + count;
+    return id;
+  }
+
+  function addStep(key, { from, to, join, branch } = {}) {
+    const id = nextID(key);
+    const added = { id, ...newStep(key) };
+    suggestedIDs.add(added);
     const target = steps.find(step => step.id === to);
-    if (from) added.after = [from];
+    if (from) added[added.type === "EXCLUSIVE_JOIN" ? "afterAny" : "after"] = [from];
     if (join === "any") added.require = [{ path: from + ".status", equals: "COMPLETED" }];
     const available = new Set();
     function parents(ref) {
@@ -719,6 +776,9 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   });
   stepRoot.addEventListener("change", ({ target }) => {
     try {
+      if (target.name === "timeUnit") {
+        target.form.elements.seconds.max = 31536000 / Number(target.value);
+      }
       if (target.matches("[data-dependency-choice]")) {
         const group = target.closest("[data-dependency-list]");
         const selected = dependencySelection[group.dataset.dependencyList];
@@ -741,37 +801,52 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         addCondition("require", { path: from + ".output.branch", equals: Number(branch) });
         target.value = "";
       }
-      if (target.name !== "type") return;
-      const selected = actions.get(target.value);
-      const type = selected?.type || target.value;
-      const original = steps[index].type;
-      target.value = kind(steps[index]);
-      if (stepRoot.querySelector('[name="extChannel"]')) {
-        throw new Error("Remova os canais adicionais antes de trocar o tipo da etapa.");
-      }
-      storeStep(true);
-      const step = steps[index];
-      if (original === "SWITCH" && caseUsers(step.id).length) throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
-      const config = structuredClone(defaults[type] || {});
-      if (selected) {
-        config.extension = { ...selected.binding };
-        if (type === "WORKER") config.queue = selected.queue;
-        else config.timeoutSeconds = step.timeoutSeconds || 1800;
-      }
-      const { selector, loop, fanout, decisionJoin, extension, ...retained } = step;
-      if (selected) {
-        delete retained.domain;
-        delete retained.asyncComplete;
-        delete retained.optional;
-      }
-      const newKeys = new Set((typeFields[type] || []).map(([key]) => key));
-      for (const [key] of typeFields[original] || []) if (!newKeys.has(key)) delete retained[key];
-      steps[index] = { ...retained, ...config, type, input: { ...config.input, ...step.input } };
-      clearError();
-      render();
-      stepRoot.querySelector('select[name="type"]').focus();
     } catch (reason) { fail(reason); }
   });
+
+  function changeType(key) {
+    if (stepRoot.querySelector('[name="extChannel"]')) {
+      throw new Error("Remova os canais adicionais antes de trocar o tipo da etapa.");
+    }
+    const current = steps[index];
+    if (current.type === "SWITCH" && caseUsers(current.id).length) {
+      throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
+    }
+    storeStep(key);
+    const suggested = suggestedIDs.has(steps[index]);
+    const { selector, loop, fanout, decisionJoin, extension, ...retained } = steps[index];
+    const config = newStep(key, retained.timeoutSeconds);
+    if (config.extension) {
+      delete retained.domain;
+      delete retained.asyncComplete;
+      delete retained.optional;
+    }
+    const newKeys = new Set((typeFields[config.type] || []).map(([key]) => key));
+    for (const [field] of typeFields[current.type] || []) if (!newKeys.has(field)) delete retained[field];
+    // Keep user inputs, but don't carry untouched example fields to a different action.
+    const input = { ...retained.input };
+    if (suggested) {
+      for (const [field, value] of Object.entries(defaults[current.type]?.input || {})) {
+        if (JSON.stringify(input[field]) === JSON.stringify(value)) delete input[field];
+      }
+    }
+    renderedStep = null;
+    steps[index] = { ...retained, ...config, input: { ...config.input, ...input } };
+    if (suggested) suggestedIDs.add(steps[index]);
+    render();
+    focusStep();
+  }
+
+  function pickerContext({ from, to, branch }) {
+    if (branch !== undefined) {
+      const label = branch < 0 ? "Padrão" : steps.find(step => step.id === from)?.selector?.cases?.[branch];
+      return "Ramo “" + label + "” de " + from;
+    }
+    if (from && to) return "Entre “" + from + "” e “" + to + "”";
+    if (from) return "Depois de “" + from + "”";
+    if (to) return "Antes de “" + to + "”";
+    return "Etapa independente. Use o + do diagrama para conectar etapas.";
+  }
 
   function caseUsers(id) {
     return steps.flatMap(step => [step.when, ...(step.require || [])].filter(item => item && switchCaseIndex(item, id) !== null));
@@ -811,6 +886,22 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         addCondition(condition, { path: "", equals: "" });
         return;
       }
+      const changing = action === "change-type";
+      const inserting = action === "add" || insertJoin !== undefined || addBranch !== undefined;
+      let key;
+      if (changing || inserting) {
+        const active = steps[index];
+        const caption = changing ? "Etapa “" + active.id + "” · " + nodeFor(active).name : pickerContext({
+          from: addBranch === undefined ? insertFrom : active.id, to: insertTo, branch: insertBranch ?? addBranch,
+        });
+        key = await chooseNode(root, catalog, escape, caption, changing ? kind(active) : null);
+        if (!key || !root.isConnected) return;
+        if (changing) {
+          if (key !== kind(active)) changeType(key);
+          else focusStep();
+          return;
+        }
+      }
       if (editNode !== undefined || editLoop !== undefined || insertJoin !== undefined) {
         control.closest("batuta-flow")?.setExpanded(false);
       }
@@ -843,11 +934,11 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         focusStep();
         return;
       }
-      if (insertJoin !== undefined) return addStep({
+      if (insertJoin !== undefined) return addStep(key, {
         from: resolveEditedID(insertFrom), to: resolveEditedID(insertTo), join: insertJoin,
         branch: insertBranch === undefined ? undefined : Number(insertBranch),
       });
-      if (addBranch !== undefined) return addStep({ from: steps[index].id, branch: Number(addBranch) });
+      if (addBranch !== undefined) return addStep(key, { from: steps[index].id, branch: Number(addBranch) });
       if (removeCase !== undefined) {
         const at = Number(removeCase);
         const step = steps[index];
@@ -868,11 +959,11 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         field.focus();
         field.select();
       }
-      if (action === "add") return addStep();
+      if (action === "add") return addStep(key);
       if (action === "graph") {
         render();
         stepRoot.querySelector('[data-action="graph"]').focus({ preventScroll: true });
-        announce("Grafo atualizado.");
+        announce("Alterações aplicadas ao diagrama.");
       }
       if (action === "remove") {
         if (steps.length === 1) throw new Error(scopes.length ? "O loop precisa de pelo menos uma etapa." : "O workflow precisa de pelo menos uma etapa.");
@@ -893,7 +984,6 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
         focusStep();
       }
       if (action === "publish" || action === "validate") {
-        meta.closest("details").open = true;
         if (!meta.checkValidity()) {
           showPane("workflow");
           meta.reportValidity();
