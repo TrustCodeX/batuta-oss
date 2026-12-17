@@ -146,3 +146,20 @@ O histograma `batuta_worker_presence_seconds` mede tentativas, incluindo
 erros e concorrentes que a janela de dez segundos impediu de gravar.
 Réplicas antigas registram `worker_renew` nas métricas de revisão.
 Nenhuma das duas séries conta workers únicos.
+
+## Bursts · Rajadas
+
+Each engine can reuse all eight PostgreSQL connections for up to five idle
+minutes. The pool still opens them on demand. Budget up to eight connections
+per replica even after a burst. A fresh independent start inserts the run and
+optional idempotency key directly. The audit, revision and queue projection
+remain in the same transaction. Replays keep the existing lookup and conflict
+checks. Workflows with admission policies still use the scheduler.
+
+Cada motor pode reutilizar suas oito conexões PostgreSQL por até cinco minutos
+de ociosidade. As conexões são abertas sob demanda. Reserve até oito por
+réplica mesmo após uma rajada. Um início independente novo grava a execução
+e a chave opcional de idempotência diretamente. A auditoria, a revisão e a
+projeção da fila integram a mesma transação. Repetições preservam a consulta
+e a verificação de conflito. Workflows com políticas de admissão continuam
+usando o agendador.

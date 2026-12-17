@@ -183,3 +183,64 @@ func TestPostgresConductorHonorsAdmissionOnIndependentSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresConcurrentFreshStartAndReplay(t *testing.T) {
+	db, dsn := notificationDB(t)
+	open := func() *api {
+		s, err := openPostgres(dsn, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.close() })
+		return &api{s, testAdmin, testWorker}
+	}
+	a, b := open(), open()
+	call(t, a.router(), "PUT", "/api/workflows/ship/1", testAdmin, `{"steps":[{"id":"dispatch","type":"WORKER","queue":"jobs"}]}`, 201)
+	type result struct {
+		run    *Run
+		status int
+		err    error
+	}
+	out := make(chan result, 12)
+	actor := principal{Role: "admin"}
+	request := startRequest{Input: Object{"item": "test"}}
+	for i := range cap(out) {
+		go func() {
+			run, status, err := []*api{a, b}[i%2].startWorkflow(actor, "ship", 1, "same", request)
+			out <- result{run, status, err}
+		}()
+	}
+	id := ""
+	created := 0
+	for range cap(out) {
+		r := <-out
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if id == "" {
+			id = r.run.ID
+		}
+		if id != r.run.ID || r.status != 200 && r.status != 201 {
+			t.Fatalf("unexpected replay %q %d", r.run.ID, r.status)
+		}
+		if r.status == 201 {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Fatalf("got %d creations", created)
+	}
+	if _, _, err := b.startWorkflow(actor, "ship", 1, "same", startRequest{Input: Object{"item": "other"}}); err == nil {
+		t.Fatal("accepted conflicting input")
+	}
+	var records int
+	err := db.QueryRow(`SELECT
+ (SELECT count(*) FROM batuta_record WHERE bucket='runs' AND record_key=$1 AND run_created_at=(payload->>'createdAt')::timestamptz)+
+ (SELECT count(*) FROM batuta_record WHERE bucket='idempotency' AND payload#>>'{}'=$1)+
+ (SELECT count(*) FROM batuta_record WHERE bucket='audit' AND payload->>'action'='run.start' AND payload->>'runId'=$1)+
+ (SELECT count(*) FROM batuta_worker_queue WHERE run_id=$1)+
+ (SELECT count(*) FROM batuta_active_run WHERE record_key=$1)`, id).Scan(&records)
+	if err != nil || records != 5 {
+		t.Fatalf("expected one run, key, audit, queued task and active record, got %d: %v", records, err)
+	}
+}

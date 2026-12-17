@@ -117,26 +117,9 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 	if err != nil || !ok {
 		return ok, err
 	}
-	// Independent loaders never include historical audit entries. Persist
-	// new entries with the revision, after writing the isolated run under
-	// KEY SHARE and its run or idempotency lock.
-	var audit map[string]AuditEntry
-	before, after, next, err := stateChange(current, func(st *State) error {
-		if err := fn(st); err != nil {
-			return err
-		}
-		audit, st.Audit = st.Audit, nil
-		return nil
-	})
-	if err != nil {
+	next, audit, changed, err := persistIndependent(ctx, tx, scope, current, fn)
+	if err != nil || !changed {
 		return true, err
-	}
-	if !bytes.Equal(before, after) {
-		if err = writeRecords(ctx, tx, before, after); err != nil {
-			return true, err
-		}
-	} else if len(audit) == 0 {
-		return true, nil
 	}
 	trace.publishing()
 	if len(audit) > 0 {
@@ -156,6 +139,63 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 	s.notifyWatchers()
 	s.notifyQueues(current, next)
 	return true, nil
+}
+
+// New independent starts load only immutable definitions. Their only writes
+// are the new run, an optional idempotency entry and the audit published by
+// the caller. Keep the original runs map empty for queue wakeup detection.
+// Replays and mutations of existing records still use the general diff.
+func persistIndependent(ctx context.Context, tx *sql.Tx, scope string, current State, fn func(*State) error) (State, map[string]AuditEntry, bool, error) {
+	if scope == "start" && len(current.Runs) == 0 && len(current.Idempotency) == 0 {
+		next := current
+		next.Runs = make(map[string]*Run, 1)
+		next.Idempotency = make(map[string]string)
+		if err := fn(&next); err != nil {
+			return State{}, nil, false, err
+		}
+		if len(next.Runs) != 1 {
+			return State{}, nil, false, errors.New("expected one new independent run")
+		}
+		for id, run := range next.Runs {
+			raw, err := json.Marshal(run)
+			if err != nil {
+				return State{}, nil, false, err
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO batuta_record(bucket,record_key,payload,run_created_at)
+    VALUES ('runs',$1,$2::jsonb,($2::jsonb->>'createdAt')::timestamptz)`, id, raw); err != nil {
+				return State{}, nil, false, err
+			}
+		}
+		for key, id := range next.Idempotency {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO batuta_record(bucket,record_key,payload)
+    VALUES ('idempotency',$1,to_jsonb($2::text))`, key, id); err != nil {
+				return State{}, nil, false, err
+			}
+		}
+		return next, next.Audit, true, nil
+	}
+	// Independent loaders never include historical audit entries. Persist
+	// new entries with the revision, after writing the isolated run under
+	// KEY SHARE and its run or idempotency lock.
+	var audit map[string]AuditEntry
+	before, after, next, err := stateChange(current, func(st *State) error {
+		if err := fn(st); err != nil {
+			return err
+		}
+		audit, st.Audit = st.Audit, nil
+		return nil
+	})
+	if err != nil {
+		return State{}, nil, false, err
+	}
+	if !bytes.Equal(before, after) {
+		if err = writeRecords(ctx, tx, before, after); err != nil {
+			return State{}, nil, false, err
+		}
+	} else if len(audit) == 0 {
+		return State{}, nil, false, nil
+	}
+	return next, audit, true, nil
 }
 
 func (s *Store) startIndependent(name string, version int, key string, fn func(*State) error) (bool, error) {
