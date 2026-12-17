@@ -41,6 +41,18 @@ Selecione um nó e use **Trocar tipo** para mudar sua ação. O editor sugere um
 
 Em **Entrada da etapa**, clique em **Mapear dados** e escolha um campo da entrada do workflow, de uma variável ou da saída de uma etapa anterior conectada. Para preencher um parâmetro existente, use **Vincular dado**. Você pode renomear a chave de destino. Em **Saída e variáveis**, mapeie o resultado final da mesma forma. Campos de retorno desconhecidos podem ser informados na origem, como `cliente.nome` ou `itens[0].preco`. O editor gera as referências sem consultar execuções anteriores. Uma referência ao valor inteiro conserva o tipo. Se a etapa não executar ou o campo não existir, o resultado pode ser nulo.
 
+### Executar uma etapa no editor
+
+1. Selecione o nó e clique em **Testar etapa**. Preencha os campos de teste, crie um em **+ Novo campo** ou abra **Editar JSON**, informe por exemplo `{"pedido":{"valor":42}}` e clique em **Aplicar dados**.
+2. Em **Dados disponíveis**, clique em `pedido` ou arraste o campo para a entrada de um nó **Definir dados**. Clique em **Executar etapa** e confira a entrada resolvida e a saída.
+3. Abra uma etapa conectada ou use **+ Próxima etapa**. Expanda a saída de origem e arraste `valor` para um parâmetro existente ou para a área de criação. Clicar no campo também cria o vínculo. O workflow guarda o caminho do dado. Os exemplos ficam na sessão do editor.
+
+O motor executa só o nó selecionado. Teste as origens necessárias primeiro. As esperas de tempo avançam com relógio simulado. Para ações externas ou compostas, confira a entrada e escolha **Usar saída de exemplo** ou **Executar ação real**. A ação real exige confirmação, pode enviar mensagens, gravar dados e iniciar trabalhos ou fluxos associados. Ela fica registrada no histórico, mesmo se você fechar o editor. O teste real tem limite de 15 minutos no fluxo de teste e desativa as retentativas do nó selecionado.
+
+O teste isolado tem identidade própria. Em chamadas HTTP com `credentialRef` vinculado ao workflow original, use uma saída de exemplo.
+
+### Diagrama
+
 O nó **Escolher um caminho** (`SWITCH`) mostra uma saída por caso e uma saída padrão. Use o **+** ao lado de uma saída vazia para começar esse ramo. O grafo da execução destaca a saída escolhida e dá acesso às tentativas e logs. O **JOIN** mostra suas entradas, o **DO_WHILE** mostra as etapas do corpo e o **FORK_JOIN_DYNAMIC** lista os ramos gerados e seus links durante a execução.
 
 Use a alça do nó para arrastar ou mova-o com as setas do teclado. **Organizar automaticamente** recalcula a disposição. **Publicar versão** salva as posições dessa versão junto com a definição. O arquivo [triagem-visual.json](examples/triagem-visual.json) combina recorte por canal, fork/join e repetição. Cole o conteúdo em **Workflows → Publicar JSON** e inicie com `{"canal":"expresso"}`, `{"canal":"normal"}` ou outro valor para usar o padrão.

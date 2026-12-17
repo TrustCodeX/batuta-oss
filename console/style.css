@@ -597,7 +597,8 @@ body:has(.node-picker[open]) { overflow: hidden; }
 @container editor (max-width: 385px) {
   .node-http { grid-template-columns: 1fr; }
   .node-editor-head { grid-template-columns: 38px minmax(0, 1fr); }
-  .node-editor-head .button { grid-column: 2; justify-self: start; }
+  .node-editor-head .node-tools { display: flex; flex-wrap: wrap; grid-column: 1 / -1; }
+  .node-tools .button { flex: 1 1 auto; }
 }
 @media (max-width: 470px), (pointer: coarse) {
   .node-picker footer span + span { display: none; }
@@ -645,3 +646,77 @@ body:has(.node-picker[open]) { overflow: hidden; }
 .mapping-option small { color: var(--accent); font-weight: 650; flex: none; }
 .mapping-option:hover, .mapping-option:focus-visible { background: var(--accent-light); }
 body:has(.data-picker[open]) { overflow: hidden; }
+
+/* Single-step testing keeps the real inspector and its draft in place. */
+.node-tools { display: grid; gap: 6px; }
+.test-bar, .test-panel { display: none; }
+.testing .builder-canvas, .testing .builder-workflow, .testing .builder-views,
+.testing [data-action="test-step"] { display: none; }
+.testing .test-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px; margin: 0 0 14px;
+}
+.test-bar strong { overflow-wrap: anywhere; }
+.testing .builder-grid { grid-template-columns: minmax(0, 1fr) minmax(330px, 1.3fr) minmax(0, 1fr); gap: 12px; }
+.testing .test-panel {
+  display: grid; align-content: start; min-width: 0; gap: 14px; padding: 16px;
+  max-height: calc(100dvh - 72px); overflow: auto; position: sticky; top: 14px;
+  overflow-wrap: anywhere; scrollbar-gutter: stable; scroll-margin-top: 96px;
+}
+.test-panel > *, .test-panel .stack > * { min-width: 0; }
+.test-panel header, .test-panel footer { display: grid; gap: 7px; }
+.test-panel header { border-bottom: 1px solid var(--line); padding-bottom: 13px; }
+.test-panel footer { border-top: 1px solid var(--line); padding-top: 13px; }
+.test-panel h2 { font-size: 1.02rem; }
+.test-panel h3 { font-size: .95rem; margin: 0; }
+.test-panel small, .test-panel .dim { line-height: 1.5; color: var(--dim); }
+.test-panel summary { cursor: pointer; padding-block: 7px; font-weight: 630; }
+.test-panel .test-json summary { font-size: .84rem; color: var(--dim); }
+.test-panel .test-json pre { max-height: 300px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.test-panel textarea { font-family: ui-monospace, monospace; font-size: .9rem; margin: 5px 0; }
+.test-panel .test-field {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 6px; background: var(--canvas); width: 100%; padding: 10px 12px; margin: 4px 0;
+  border-radius: 9px; border: 1px solid var(--line); text-align: left; color: var(--ink);
+  overflow-wrap: anywhere; font-size: .9rem;
+}
+.test-field span { grid-column: 1 / -1; color: var(--dim); max-height: 6rem; overflow: auto; white-space: pre-wrap; }
+.test-panel button.test-field { cursor: grab; background: #f6fcf8; }
+.test-field[draggable] strong::before { content: "⠿"; color: var(--accent); margin-right: 7px; }
+.test-panel button.test-field:hover, .test-panel button.test-field:focus-visible {
+  background: var(--accent-light); border-color: var(--accent);
+}
+.test-branch { border-left: 2px solid var(--line); padding-left: 7px; }
+.test-status { justify-self: start; background: var(--accent-light); padding: 4px 9px; font-size: .84rem; border-radius: 8px; color: var(--accent-dark); }
+.test-status.neutral { background: var(--canvas); color: var(--dim); }
+.test-status.error { background: #fcebea; color: #962a2c; }
+.test-new summary { color: var(--accent); }
+.test-inputs [data-input-tree]:not(:empty) { margin-top: 16px; }
+.test-jump { color: var(--accent); background: transparent; border: 0; cursor: pointer; text-align: left; font-weight: 630; padding: 7px 0; }
+.test-jump:hover { text-decoration: underline; }
+.testing .param-container[data-parameters="input"]::after {
+  content: "Solte um campo aqui para criar um parâmetro";
+  display: block; margin-top: 12px; background: #f6fcf8; border: 1px dashed #92bcab; color: var(--accent-dark);
+  text-align: center; font-size: .88rem; padding: 16px 7px; border-radius: 10px;
+}
+.mapping-drag :is(.param-value, .mapping-field) { outline: 1px dashed var(--accent); }
+.mapping-drag .test-drop { background: var(--accent-light); outline: 2px solid var(--accent); outline-offset: 2px; }
+@container studio (max-width: 879px) {
+  .testing .builder-grid { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.2fr); }
+  .testing .test-results { grid-column: 1 / -1; position: static; max-height: none; }
+}
+@container studio (max-width: 649px) {
+  .testing .builder-grid { grid-template-columns: minmax(0, 1fr); }
+  .testing .test-panel { position: static; max-height: none; }
+  .testing .test-bar { position: sticky; top: 0; z-index: 5; background: var(--canvas); padding: 6px 0; }
+  .testing .test-bar strong { width: 100%; order: -1; }
+  .testing .test-bar .button { flex: 1; font-size: .87rem; }
+  .test-branch { padding-left: 4px; }
+}
+.test-branch button.test-group { display: inline-block; width: auto; color: var(--accent); padding: 3px 7px; margin: 0 0 0 4px; font-size: .85rem; }
+.test-branch summary small { font-weight: 400; }
+@container studio (max-width: 320px) {
+  .testing .test-bar .button { flex-basis: auto; }
+}
+.test-field:not(button) { cursor: text; }
+.test-results .test-field:not(button) { grid-template-columns: 1fr auto; padding-block: 7px; margin-block: 0; }

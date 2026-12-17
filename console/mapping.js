@@ -1,4 +1,4 @@
-// Offer paths from the definition only. Never fetch values from past runs.
+// Offer paths from the draft and its in-memory test results. Never fetch past runs.
 const validKey = key => key && key.trim() === key && !/[.{}\[\]\r\n]/.test(key);
 const normalize = text => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const knownOutputs = {
@@ -20,7 +20,7 @@ function fieldsOf(value, schema, prefix = "", fields = new Set()) {
   return fields;
 }
 
-export function mappingSources({ steps, parents, inputs, variables, loop, exclude }) {
+export function mappingSources({ steps, parents, inputs, variables, loop, exclude, samples }) {
   const byID = new Map(steps.map(step => [step.id, step]));
   const queue = [...parents];
   const seen = new Set([exclude]);
@@ -33,6 +33,7 @@ export function mappingSources({ steps, parents, inputs, variables, loop, exclud
     queue.push(...(step.after || []), ...(step.afterAny || []));
     const base = ["workflow", "tasks", "event", "loop"].includes(id) ? "tasks." + id : id;
     const fields = fieldsOf(step.outputSchema?.schema?.properties, true);
+    fieldsOf(samples?.get(id)?.output, false, "", fields);
     if (["SET", "NOOP", "SET_VARIABLE"].includes(step.type)) fieldsOf(step.input, false, "", fields);
     if (step.type === "SET_VARIABLE") for (const key of fields) variableNames.add(key);
     for (const key of knownOutputs[step.type] || []) fields.add(key);

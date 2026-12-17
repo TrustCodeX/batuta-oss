@@ -1,3 +1,4 @@
+import { stepTester } from "./step-test.js";
 import { switchCaseIndex } from "./flow.js";
 import { mappingSources, chooseData } from "./mapping.js";
 import { appendMappedField, referenceField, bindParameterFields, parameterFields, readCollection, readValue, valueFields } from "./fields.js";
@@ -429,6 +430,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
       if (expression.trim()) next.loop.condition = expression;
       if (limit !== "") next.loop.maxIterations = Number(limit);
     }
+    if (JSON.stringify(next) !== JSON.stringify(current)) tester.invalidate(steps, current.id);
     steps[index] = next;
     renderedStep.id = id;
     if (current.id !== next.id) {
@@ -630,7 +632,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     stepRoot.innerHTML = '<section class="panel node-editor" aria-labelledby="node-editor-title">' +
       '<header class="node-editor-head">' + nodeIcon(node) + '<div><h2 id="node-editor-title" title="' + escape(kind(step)) + '">' +
       escape(node.name) + '</h2><small>' + escape(node.description) + (node.offline ? " · Offline" : "") + '</small></div>' +
-      button("Trocar tipo", "change-type") + '</header>' +
+      '<div class="node-tools">' + button("Testar etapa", "test-step", "primary") + button("Trocar tipo", "change-type") + '</div></header>' +
       '<form class="node-editor-form"><div class="node-editor-body">' +
       inputField("id", "ID da etapa", step.id, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required title="Use letras sem acento, números, hífen ou sublinhado."') +
       settings + decisionEditor + loopEditor + switchEditor + '</div><div class="node-editor-sections">' +
@@ -698,6 +700,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   function render(keepView = true) {
     renderStructure(keepView);
     renderEditor();
+    tester.refresh();
   }
 
   function focusStep() {
@@ -758,6 +761,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     }
     if (branch !== undefined) (added.require ||= []).push({ path: from + ".output.branch", equals: branch });
     if (target) {
+      tester.invalidate(steps, target.id);
       const key = join === "any" ? "afterAny" : "after";
       target[key] = from ? target[key].map(dep => dep === from ? id : dep) : [id];
     }
@@ -789,7 +793,7 @@ function mapData(control) {
     ])) : schemaSpec?.schema?.properties;
     const variables = [...meta.querySelectorAll('[data-parameters="variables"] > [data-parameter-rows] > [data-parameter] > label > input')].map(input => input.value);
     const sources = mappingSources({
-      steps: available, parents, inputs, variables, loop: !output && scopes.length,
+      steps: available, samples: tester.samples(output ? draft.steps : steps), parents, inputs, variables, loop: !output && scopes.length,
       exclude: output ? undefined : steps[index].id,
     });
     const target = control.matches(".map-link") ? control.closest(".param-value") : null;
@@ -797,19 +801,36 @@ function mapData(control) {
     const label = field?.closest("label").textContent || target?.closest("[data-parameter]")?.querySelector("[data-parameter-key]")?.value;
     const destination = output ? "Saída do workflow" : steps[index].id;
     chooseData(root, sources, destination + (label ? " › " + label : ""), escape, (path, key) => {
-      const expression = "${" + path + "}";
-      if (field) {
-        field.value = field.hasAttribute("data-condition-path") ? path : expression;
-        field.focus();
-      } else if (target) {
-        target.querySelector(":scope > label > select").value = "reference";
-        target.querySelector(":scope > [data-value-body]").innerHTML = referenceField(path, escape);
-        control.focus();
-      } else {
-        appendMappedField(control.closest("[data-collection]"), key, expression, escape);
-      }
+      applyMapping(control, path, key);
     });
   }
+
+  function applyMapping(control, path, key) {
+    const target = control.matches(".map-link") ? control.closest(".param-value") : null;
+    const field = control.closest(".mapping-field")?.querySelector("input");
+    const expression = "${" + path + "}";
+    if (field) {
+      field.value = field.hasAttribute("data-condition-path") ? path : expression;
+      field.focus();
+    } else if (target) {
+      target.querySelector(":scope > label > select").value = "reference";
+      target.querySelector(":scope > [data-value-body]").innerHTML = referenceField(path, escape);
+      control.focus();
+    } else {
+      appendMappedField(control.closest("[data-collection]"), key, expression, escape);
+    }
+    if (stepRoot.contains(control)) tester.invalidate(steps, steps[index].id);
+  }
+
+  const tester = stepTester(workspace, stepRoot, ui, {
+    context: () => ({ steps, step: steps[index], nested: !!scopes.length }),
+    schema: () => visualInputs ? readInputSchema()?.schema : schemaSpec?.schema,
+    parameters: () => ({
+      name: meta.elements.name.value.trim(), version: Number(meta.elements.version.value),
+      variables: readCollection(meta.querySelector('[data-parameters="variables"]')),
+    }),
+    applyMapping, fail, clearError, storeStep, renderStructure, showPane,
+  });
 
   bindParameterFields(root, escape);
   stepRoot.addEventListener("input", ({ target }) => {
@@ -854,6 +875,7 @@ function mapData(control) {
       throw new Error("Remova as referências aos casos antes de alterar o tipo da decisão.");
     }
     storeStep(key);
+    tester.invalidate(steps, steps[index].id);
     const suggested = suggestedIDs.has(steps[index]);
     const { selector, loop, fanout, decisionJoin, extension, ...retained } = steps[index];
     const config = newStep(key, retained.timeoutSeconds);
@@ -932,6 +954,11 @@ function mapData(control) {
         addCondition(condition, { path: "", equals: "" });
         return;
       }
+      if (action === "test-step") {
+        showPane("step");
+        tester.open();
+        return;
+      }
       const changing = action === "change-type";
       const inserting = action === "add" || insertJoin !== undefined || addBranch !== undefined;
       let key;
@@ -990,6 +1017,7 @@ function mapData(control) {
         const step = steps[index];
         const uses = caseUsers(step.id);
         if (uses.some(item => switchCaseIndex(item, step.id) === at)) throw new Error("Desassocie as etapas deste caso antes de removê-lo.");
+        tester.invalidate(steps, step.id);
         step.selector.cases.splice(at, 1);
         for (const item of uses) if (switchCaseIndex(item, step.id) > at) item.equals--;
         render();
@@ -999,6 +1027,7 @@ function mapData(control) {
         const cases = steps[index].selector.cases;
         let suffix = cases.length + 1;
         while (cases.includes("caso-" + suffix)) suffix++;
+        tester.invalidate(steps, steps[index].id);
         cases.push("caso-" + suffix);
         render();
         const field = stepRoot.querySelector("[data-cases]").lastElementChild.querySelector("input");
@@ -1018,6 +1047,7 @@ function mapData(control) {
           [step.when, ...(step.require || [])].some(item => item && conditionRef(item.path, id)))) {
           throw new Error("Remova as condições que referenciam esta etapa antes de excluí-la.");
         }
+        tester.invalidate(steps, id);
         steps.splice(index, 1);
         const layout = scopes.length ? null : draft.layout;
         if (layout) delete layout[id];
@@ -1030,6 +1060,7 @@ function mapData(control) {
         focusStep();
       }
       if (action === "publish" || action === "validate") {
+        if (tester.active()) tester.close();
         if (!meta.checkValidity()) {
           showPane("workflow");
           meta.reportValidity();
