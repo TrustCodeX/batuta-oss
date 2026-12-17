@@ -225,3 +225,49 @@ Agendamentos vencidos, admissões e transições dependentes continuam usando
 a revisão global. Atualize todos os motores antes de ativar esse comportamento.
 Instaladores antigos podem substituir a função de auditoria. Desative as
 escritas granulares antes de voltar a uma versão anterior.
+
+## Batched audit retention · Retenção da auditoria em lotes
+
+Upgrade **all** engines before setting both `BATUTA_GRANULAR_RUNS=true` and
+`BATUTA_BATCHED_AUDIT=true`. The latter defaults to false. Independent starts
+insert their audit row in the same transaction as the run. They neither take
+the eviction lock nor modify the synchronous audit counter. The counter
+tracks only rows written by the synchronous path. Once batching has been
+enabled, synchronous eviction considers both kinds of rows.
+
+API and snapshot readers select the latest 5,000 entries by UTC timestamp and
+ID before applying filters. Each enabled replica attempts cleanup every second.
+A nonblocking advisory lock permits one cleaner at a time. Each transaction
+deletes up to 2,048 surplus entries. Physical storage can exceed 5,000 rows
+between passes or during overload. Check cleanup errors and physical counts.
+Keep a cleaner running until surplus rows have drained. For a rollback, keep
+the upgraded schema and binaries, disable batched writes after drainage and
+verify the physical count. Older installers replace the trigger and cannot
+maintain the mixed counter. Do not downgrade binaries against mixed data.
+
+The authenticated `/metrics?scope=transactions` endpoint skips history scans.
+The `commit` phase of `batuta_revision_phase_seconds` measures successful
+client-side commits, including network and scheduling time. It overlaps
+`finalize`. Do not add the two phases.
+
+Atualize **todos** os motores antes de ativar `BATUTA_GRANULAR_RUNS=true` e
+`BATUTA_BATCHED_AUDIT=true`. A segunda opção vem desativada. Inícios
+independentes gravam a auditoria na mesma transação da execução, sem disputar
+a trava de remoção ou atualizar o contador do caminho síncrono. O contador
+abrange apenas as linhas síncronas. Após a primeira ativação, a remoção
+síncrona considera os dois tipos de registro.
+
+A API e os snapshots selecionam as 5.000 entradas mais recentes por horário
+UTC e ID antes dos filtros. Cada réplica habilitada tenta limpar o excedente a
+cada segundo. Uma trava consultiva sem espera permite um limpador por vez.
+Cada transação exclui até 2.048 entradas excedentes. A quantidade física pode
+ultrapassar 5.000 entre ciclos ou sob sobrecarga. Monitore os erros de limpeza
+e a contagem física. Para reverter, mantenha os motores e o esquema atualizados,
+aguarde a drenagem do excedente, desative a escrita em lotes e confira a
+contagem física. Instaladores antigos substituem o gatilho e não mantêm o
+contador misto. Evite voltar a binários antigos com dados mistos.
+
+A rota autenticada `/metrics?scope=transactions` dispensa consultas ao
+histórico. A fase `commit` de `batuta_revision_phase_seconds` mede commits
+bem-sucedidos vistos pelo cliente, incluindo rede e escalonamento. Seu tempo já
+está incluído em `finalize`.

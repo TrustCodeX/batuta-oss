@@ -285,14 +285,26 @@ func newRequestMetrics(store *Store) requestMetrics {
 		active: prometheus.NewGauge(prometheus.GaugeOpts{Name: "batuta_http_in_flight", Help: "HTTP requests being handled."}),
 	}
 	registry := prometheus.NewRegistry()
+	transactions := prometheus.NewRegistry()
 	if store.pg != nil {
 		m := store.pg.revisionMetrics
 		registry.MustRegister(m.seconds, m.transactions, m.reloads, m.presence)
+		transactions.MustRegister(m.seconds, m.transactions, m.reloads, m.presence)
 	}
 	registry.MustRegister(engineCollector{store}, m.requests, m.latency, m.active,
 		prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
-	m.scrape = promhttp.HandlerFor(registry, promhttp.HandlerOpts{
+	opts := promhttp.HandlerOpts{
 		EnableOpenMetrics: true, MaxRequestsInFlight: 2, Timeout: 8 * time.Second,
+	}
+	all := promhttp.HandlerFor(registry, opts)
+	tx := promhttp.HandlerFor(transactions, opts)
+	// Keep commit histograms accessible when a history aggregation times out.
+	m.scrape = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("scope") == "transactions" {
+			tx.ServeHTTP(w, r)
+			return
+		}
+		all.ServeHTTP(w, r)
 	})
 	return m
 }

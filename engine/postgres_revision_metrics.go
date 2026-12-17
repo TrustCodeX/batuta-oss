@@ -136,6 +136,9 @@ func (r *revisionTrace) finish() {
 	prepare := r.requested.Sub(r.started)
 	observe("prepare", prepare)
 	observe("finalize", r.finalize)
+	if r.outcome == "committed" {
+		observe("commit", r.finalize)
+	}
 	var hold, work, persist, publish time.Duration
 	wait := r.finished.Add(-r.finalize).Sub(r.requested)
 	if !r.acquired.IsZero() {

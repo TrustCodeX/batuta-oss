@@ -8,9 +8,14 @@ test -x "$out/candidate"
 mode=${2:-p8}
 case "$mode" in
   p8) ;;
-  p11)
+  p11|p12)
     status=0
-    for rate in 300 500 1000; do
+    rates=(300 500 1000)
+    if [[ "$mode" == p12 ]]; then
+      export P12_AUDIT=true
+      rates=(200 300 500 1000)
+    fi
+    for rate in "${rates[@]}"; do
       for loss in 0 1; do
         P11_SCENARIO="$rate-$loss" bash "$here/p8.sh" "$out" p10 || status=1
       done
@@ -29,6 +34,14 @@ docker network create --internal "$net" >/dev/null
 owned=()
 cleanup() {
   for i in a b; do
+    if [[ "${P12_AUDIT:-}" == true ]]; then
+      docker exec "$net-engine-$i" python -c '
+import os,urllib.request
+req=urllib.request.Request("http://127.0.0.1:8080/metrics?scope=transactions",headers={"Authorization":"Bearer "+os.environ["BATUTA_ADMIN_TOKEN"]})
+for line in urllib.request.urlopen(req,timeout=12):
+ if line.startswith(b"batuta_revision_phase_seconds") and b"phase=\"commit\"" in line: print(line.decode().strip())
+' >"$i.commit" || true
+    fi
     docker logs "$net-engine-$i" >"$i.log" 2>&1 || true
   done
   docker exec "$net-pg" psql -U postgres -Atc "select payload->>'status',count(*),count(distinct payload#>>'{input,id}') from batuta_record where bucket='runs' and run_created_at>now()-interval '1 day' group by 1" >final.txt || true
@@ -51,9 +64,14 @@ BATUTA_ADMIN_TOKEN=$(openssl rand -hex 32)
 BATUTA_WORKER_TOKEN=$(openssl rand -hex 32)
 GOMEMLIMIT=340MiB
 BATUTA_ADDR=:8080
+BATUTA_BATCHED_AUDIT=${P12_AUDIT:-false}
 BATUTA_GRANULAR_RUNS=${P10_SUSTAINED:+true}
 VARS
-start pg pg -m 4g --env-file pg.env postgres:17-alpine
+pgargs=()
+if [[ "${P12_AUDIT:-}" == true ]]; then
+  pgargs=(-c track_wal_io_timing=on -c track_io_timing=on)
+fi
+start pg pg -m 4g --env-file pg.env postgres:17-alpine "${pgargs[@]+"${pgargs[@]}"}"
 if [[ "$mode" == p9 ]]; then
   servers=nats://js1:4222,nats://js2:4222,nats://js3:4222
   for i in js1 js2 js3; do
@@ -81,6 +99,9 @@ for i in a b; do
 done
 docker exec -i "$net-pg" psql -U postgres -v ON_ERROR_STOP=1 <"$here/p8.sql"
 if [[ "$mode" == p9 ]]; then
+  if [[ "${P12_AUDIT:-}" == true ]]; then
+    docker exec -i "$net-pg" psql -XAt -U postgres -v ON_ERROR_STOP=1 <"$here/p12.sql" >postgres.stats &
+  fi
   python3 "$here/p8_control.py" 1000 "$net" "$out/p9workers" | tee p9.log
   exit 0
 fi

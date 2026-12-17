@@ -384,7 +384,10 @@ async def main():
             log(flow=flow, waiting=info.num_waiting)
             assert info.num_waiting == 1000
             results = []
-            for rate in (1000,) if burst and not sustained else (300, 500, 1000):
+            rates = (300, 500, 1000)
+            if sustained and scenario in ("200-0", "200-1"):
+                rates = (200,)
+            for rate in (1000,) if burst and not sustained else rates:
                 for failure in (False, True) if sustained else (True,):
                     if scenario and scenario != f"{rate}-{int(failure)}":
                         continue

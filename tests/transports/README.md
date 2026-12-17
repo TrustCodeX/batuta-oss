@@ -278,3 +278,15 @@ another ID. Slot expiry (`expired_slots`) is independent of task timeouts.
 HTTP jobs are bounded separately. Compare `submitted`, `accepted_total`,
 `db_distinct`, `db_total`, `handler_calls` and `completed` after drainage.
 Use `completed_in_window` divided by the window for sustained throughput.
+
+### Audit batches and PostgreSQL 17 commit latency
+
+Run `bash tests/transports/p8.sh "$out" p12` with the same binaries as p11.
+This adds the 200/s reference pair, enables batched audit retention, and
+measures WAL and I/O time with PostgreSQL durability settings unchanged.
+`postgres.stats` contains three-second samples in the column order of p12.sql.
+Use differences of cumulative counters over the load window. The last columns
+are instantaneous observations. A wait count is a sampled session, not a
+duration. Checkpoint write time includes pacing. The two .commit files contain
+Prometheus commit histograms captured after drainage. Sum corresponding buckets
+before calculating quantile bounds. Only successful commits are included.

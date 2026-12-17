@@ -19,6 +19,7 @@ CREATE INDEX IF NOT EXISTS batuta_live_tasks ON batuta_active_run USING gin (tas
 CREATE TABLE IF NOT EXISTS batuta_audit_size (
  id smallint PRIMARY KEY CHECK (id=1), entries bigint NOT NULL
 );
+ALTER TABLE batuta_audit_size ADD COLUMN IF NOT EXISTS mixed boolean NOT NULL DEFAULT false;
 CREATE OR REPLACE FUNCTION batuta_live_attempts(run jsonb)
 RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
  SELECT ARRAY(SELECT value->-1->>'id' FROM jsonb_each(nullif(run->'tasks','null'::jsonb))
@@ -30,7 +31,7 @@ BEGIN
  IF TG_OP='DELETE' THEN
    IF OLD.bucket='runs' THEN
      DELETE FROM batuta_active_run WHERE record_key=OLD.record_key;
-   ELSIF OLD.bucket='audit' THEN
+   ELSIF OLD.bucket='audit' AND NOT OLD.audit_batched THEN
      UPDATE batuta_audit_size SET entries=entries-1 WHERE id=1;
    END IF;
  ELSIF NEW.bucket='runs' THEN
@@ -40,7 +41,7 @@ BEGIN
      INSERT INTO batuta_active_run VALUES(NEW.record_key,NEW.payload,batuta_live_attempts(NEW.payload))
      ON CONFLICT (record_key) DO UPDATE SET payload=excluded.payload,task_ids=excluded.task_ids;
    END IF;
- ELSIF NEW.bucket='audit' AND TG_OP='INSERT' THEN
+ ELSIF NEW.bucket='audit' AND NOT NEW.audit_batched AND TG_OP='INSERT' THEN
    UPDATE batuta_audit_size SET entries=entries+1 WHERE id=1;
  END IF;
  RETURN NULL;
@@ -53,19 +54,27 @@ BEGIN
    FOR EACH ROW EXECUTE FUNCTION batuta_sync_active();
    INSERT INTO batuta_active_run SELECT record_key,payload,batuta_live_attempts(payload)
    FROM batuta_record WHERE bucket='runs' AND coalesce(payload->>'status','') NOT IN ` + terminalSQL + `;
-   INSERT INTO batuta_audit_size SELECT 1,count(*) FROM batuta_record WHERE bucket='audit';
+   INSERT INTO batuta_audit_size SELECT 1,count(*) FILTER (WHERE NOT audit_batched),coalesce(bool_or(audit_batched),false)
+   FROM batuta_record WHERE bucket='audit';
  END IF;
 END
 $$;
 
 -- Keep the serial publication step to one round trip. VOLATILE gives each
 -- statement a fresh snapshot under READ COMMITTED, so eviction observes the
--- previous publisher even when the audit counter lock had to wait.
+-- previous publisher even when the legacy eviction lock had to wait.
 CREATE OR REPLACE FUNCTION batuta_append_audit(integer,jsonb)
 RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
- PERFORM 1 FROM batuta_audit_size WHERE id=1 FOR UPDATE;
- ` + trimAudit + `;
+ PERFORM pg_advisory_xact_lock(712093220);
+ IF (SELECT mixed FROM batuta_audit_size WHERE id=1) THEN
+   ` + trimAudit + `;
+ ELSE
+   DELETE FROM batuta_record WHERE bucket='audit' AND record_key IN (
+     SELECT record_key FROM batuta_record WHERE bucket='audit'
+     ORDER BY rtrim(payload->>'at','Z') COLLATE "C", record_key COLLATE "C"
+     LIMIT (SELECT greatest(entries - $1, 0) FROM batuta_audit_size WHERE id=1));
+ END IF;
  INSERT INTO batuta_record(bucket,record_key,payload)
  SELECT 'audit',key,value FROM jsonb_each($2);
 END
@@ -145,7 +154,13 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 			if err != nil {
 				return true, err
 			}
-			if _, err = tx.ExecContext(ctx, "SELECT batuta_append_audit($1,$2::jsonb)", maxAuditEntries-len(audit), data); err != nil {
+			if s.pg.batchedAudit {
+				_, err = tx.ExecContext(ctx, `INSERT INTO batuta_record(bucket,record_key,payload,audit_batched)
+ SELECT 'audit',key,value,true FROM jsonb_each($1::jsonb)`, data)
+			} else {
+				_, err = tx.ExecContext(ctx, "SELECT batuta_append_audit($1,$2::jsonb)", maxAuditEntries-len(audit), data)
+			}
+			if err != nil {
 				return true, err
 			}
 		}

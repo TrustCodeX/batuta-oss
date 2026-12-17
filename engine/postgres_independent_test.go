@@ -80,6 +80,15 @@ func TestPostgresIndependentStartAndTick(t *testing.T) {
 }
 
 func TestPostgresConcurrentAuditLimit(t *testing.T) {
+	for _, mode := range []string{"true", "false"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("BATUTA_BATCHED_AUDIT", mode)
+			concurrentAuditLimit(t)
+		})
+	}
+}
+
+func concurrentAuditLimit(t *testing.T) {
 	t.Setenv("BATUTA_GRANULAR_RUNS", "true")
 	db, dsn := notificationDB(t)
 	a, err := openPostgres(dsn, "")
@@ -105,9 +114,18 @@ func TestPostgresConcurrentAuditLimit(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if a.pg.batchedAudit {
+		if err := a.compactAudit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var entries, count, starts int
 	err = db.QueryRow(`SELECT (SELECT entries FROM batuta_audit_size),count(*),count(*) FILTER(WHERE payload->>'action'='run.start') FROM batuta_record WHERE bucket='audit'`).Scan(&entries, &count, &starts)
-	if err != nil || entries != maxAuditEntries || count != entries || starts != cap(results) {
+	want := maxAuditEntries
+	if a.pg.batchedAudit {
+		want -= cap(results)
+	}
+	if err != nil || entries != want || count != maxAuditEntries || starts != cap(results) {
 		t.Fatalf("entries=%d count=%d starts=%d err=%v", entries, count, starts, err)
 	}
 }
