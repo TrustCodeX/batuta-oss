@@ -24,12 +24,12 @@ try {
   await page.getByLabel("Nome do workflow").fill(name);
   await page.getByLabel("ID da etapa").fill("preparar");
   await page.getByRole("button", { name: "+ Adicionar" }).click();
+  await page.getByRole("option", { name: /Enviar tarefa para uma fila/ }).click();
   await page.getByLabel("ID da etapa").fill("reservar");
-  await page.getByLabel("Tipo", { exact: true }).selectOption("WORKER");
   await page.getByLabel("Fila", { exact: true }).fill(name);
   await page.getByText("Dependências", { exact: true }).click();
   await page.getByRole("group", { name: "Executar após", exact: true }).getByLabel("preparar", { exact: true }).check();
-  await page.getByRole("button", { name: "Atualizar grafo" }).click();
+  await page.getByRole("button", { name: "Aplicar alterações" }).click();
   await page.getByText("Após preparar", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Validar", exact: true }).click();
   await page.getByText("Definição válida.", { exact: true }).waitFor();

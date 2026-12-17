@@ -112,6 +112,7 @@ try {
       await flow.getByRole("searchbox", { name: "Buscar nó no diagrama" }).fill(ref(size));
       await flow.getByRole("searchbox", { name: "Buscar nó no diagrama" }).press("Enter");
       await target.getByRole("button", { name: "Editar etapa " + ref(size) }).click();
+      await page.getByText("Dependências", { exact: true }).click();
       const group = page.getByRole("group", { name: "Executar após", exact: true });
       await group.getByRole("searchbox").fill(ref(500));
       await group.getByRole("checkbox", { name: ref(500), exact: true }).check();

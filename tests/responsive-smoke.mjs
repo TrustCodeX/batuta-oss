@@ -136,6 +136,15 @@ try {
   await button("Etapa").click();
   assert.equal(await page.getByLabel("ID da etapa").inputValue(), "prepared");
 
+  await button("Trocar tipo").click();
+  const picker = page.getByRole("dialog", { name: "Trocar tipo de etapa" });
+  assert(await picker.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await picker.getByRole("button", { name: "Esperas" }).click();
+  await picker.getByRole("option", { name: /Aguardar um tempo/ }).click();
+  assert.equal(await page.getByLabel("ID da etapa").inputValue(), "prepared");
+  assert(await page.getByLabel("Duração", { exact: true }).isVisible());
+  assert(await page.locator("#builder-step").evaluate(el => el.scrollWidth <= el.clientWidth));
+
   await open("events");
   await button("+ Novo webhook").click();
   const webhook = page.getByRole("dialog", { name: "Novo webhook" });
