@@ -8,6 +8,14 @@ test -x "$out/candidate"
 mode=${2:-p8}
 case "$mode" in
   p8) ;;
+  p11)
+    status=0
+    for rate in 300 500 1000; do
+      for loss in 0 1; do
+        P11_SCENARIO="$rate-$loss" bash "$here/p8.sh" "$out" p10 || status=1
+      done
+    done
+    exit "$status" ;;
   p10) export P10_SUSTAINED=1; mode=p9; test -x "$out/p9workers" ;;
   p9) test -x "$out/p9workers" ;;
   *) exit 2 ;;

@@ -152,14 +152,14 @@ Nenhuma das duas séries conta workers únicos.
 Each engine can reuse all eight PostgreSQL connections for up to five idle
 minutes. The pool still opens them on demand. Budget up to eight connections
 per replica even after a burst. A fresh independent start inserts the run and
-optional idempotency key directly. The audit, revision and queue projection
+optional idempotency key directly. The audit, cache invalidation and queue projection
 remain in the same transaction. Replays keep the existing lookup and conflict
 checks. Workflows with admission policies still use the scheduler.
 
 Cada motor pode reutilizar suas oito conexões PostgreSQL por até cinco minutos
 de ociosidade. As conexões são abertas sob demanda. Reserve até oito por
 réplica mesmo após uma rajada. Um início independente novo grava a execução
-e a chave opcional de idempotência diretamente. A auditoria, a revisão e a
+e a chave opcional de idempotência diretamente. A auditoria, a invalidação do cache e a
 projeção da fila integram a mesma transação. Repetições preservam a consulta
 e a verificação de conflito. Workflows com políticas de admissão continuam
 usando o agendador.
@@ -187,8 +187,14 @@ queue projection and run. Batch claims lock partitions in order. Metrics report
 table lock on batuta_run_epoch before touching a run. A full snapshot writer or
 retention operation uses SHARE on that table after taking the global writer
 lock. A prepared writer rechecks the generations before applying its callback.
-Starts, audit publication, workflow-wide transitions and fallback paths still
-use the global revision. The scheme does not eliminate all contention.
+Independent starts publish a run generation. Their audit entries lock the
+audit size row before eviction and insertion, with a fresh snapshot after
+waiting. The counter remains serialized to enforce the 5,000 entry limit.
+The scheduler can advance up to 64 due independent roots per pass. It locks
+the canonical rows with SKIP LOCKED and rechecks eligibility. Due schedules,
+admissions, dependent transitions and fallback paths use the global revision.
+Upgrade every engine before enabling this behavior. Older schema installers
+can replace the audit function. Disable granular writes before a downgrade.
 
 Cada motor PostgreSQL atualizado lê a revisão global e 64 contadores de versão
 na mesma consulta. Uma mudança global recarrega a projeção. Quando mudam
@@ -209,5 +215,13 @@ travam as partições em ordem. As métricas usam `mode="run_shard"`. Essas
 escritas usam ROW EXCLUSIVE na tabela batuta_run_epoch, compatível com outras
 escritas desse tipo. Operações de retenção e de estado completo usam SHARE
 nessa tabela depois da trava global. Escritas preparadas conferem os contadores
-novamente antes de aplicar a alteração. Inícios, auditoria e transições que
-exigem outras execuções continuam usando a revisão global.
+novamente antes de aplicar a alteração. Inícios independentes incrementam
+a versão da partição da execução. A auditoria trava a linha do contador antes
+de descartar entradas antigas e inserir novas, com uma leitura atualizada após
+a espera. O contador continua serializado para garantir o limite de 5.000.
+O agendador pode avançar até 64 raízes independentes vencidas por ciclo.
+Ele trava as linhas com SKIP LOCKED e confere a elegibilidade novamente.
+Agendamentos vencidos, admissões e transições dependentes continuam usando
+a revisão global. Atualize todos os motores antes de ativar esse comportamento.
+Instaladores antigos podem substituir a função de auditoria. Desative as
+escritas granulares antes de voltar a uma versão anterior.

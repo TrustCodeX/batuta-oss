@@ -60,14 +60,21 @@ $$;
 
 -- Keep the serial publication step to one round trip. VOLATILE gives each
 -- statement a fresh snapshot under READ COMMITTED, so eviction observes the
--- previous publisher even when the revision UPDATE had to wait.
+-- previous publisher even when the audit counter lock had to wait.
+CREATE OR REPLACE FUNCTION batuta_append_audit(integer,jsonb)
+RETURNS void LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+ PERFORM 1 FROM batuta_audit_size WHERE id=1 FOR UPDATE;
+ ` + trimAudit + `;
+ INSERT INTO batuta_record(bucket,record_key,payload)
+ SELECT 'audit',key,value FROM jsonb_each($2);
+END
+$$;
 CREATE OR REPLACE FUNCTION batuta_publish_audit(integer,jsonb)
 RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
  UPDATE batuta_revision SET revision=revision+1 WHERE id=1;
- ` + trimAudit + `;
- INSERT INTO batuta_record(bucket,record_key,payload)
- SELECT 'audit',key,value FROM jsonb_each($2);
+ PERFORM batuta_append_audit($1,$2);
 END
 $$;`
 
@@ -105,7 +112,7 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 	}
 	trace := s.pg.revisionMetrics.trace(tx, revisionCaller(fn), scope)
 	defer trace.finish()
-	granular := s.pg.granular && (scope == "settle" || scope == "conductor_update")
+	granular := s.pg.granular && (scope == "start" || scope == "scheduler_batch" || scope == "settle" || scope == "conductor_update")
 	if err = trace.lockRuns(ctx, granular); err != nil {
 		return true, err
 	}
@@ -123,11 +130,22 @@ func (s *Store) independentUpdate(scope string, load func(context.Context, *sql.
 	}
 	trace.publishing()
 	if granular {
-		if len(audit) != 0 || len(next.Runs) != 1 {
-			return true, errors.New("unexpected non-local worker mutation")
+		if (len(audit) > 0 && scope != "start") || (scope != "scheduler_batch" && len(next.Runs) != 1) {
+			return true, errors.New("unexpected non-local run mutation")
 		}
+		ids := make([]string, 0, len(next.Runs))
 		for id := range next.Runs {
-			if err = publishRuns(ctx, tx, []string{id}); err != nil {
+			ids = append(ids, id)
+		}
+		if err = publishRuns(ctx, tx, ids); err != nil {
+			return true, err
+		}
+		if len(audit) > 0 {
+			data, err := json.Marshal(audit)
+			if err != nil {
+				return true, err
+			}
+			if _, err = tx.ExecContext(ctx, "SELECT batuta_append_audit($1,$2::jsonb)", maxAuditEntries-len(audit), data); err != nil {
 				return true, err
 			}
 		}

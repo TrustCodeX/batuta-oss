@@ -63,6 +63,8 @@ p = sp.Popen(
         "P10_SUSTAINED",
         "-e",
         "P10_SECONDS",
+        "-e",
+        "P11_SCENARIO",
         "-v",
         str(pathlib.Path(__file__).resolve().parent) + ":/bench:ro",
         *(["-v", sys.argv[3] + ":/p9workers:ro"] if cluster else []),

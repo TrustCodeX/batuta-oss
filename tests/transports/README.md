@@ -262,3 +262,19 @@ It skips scheduled arrivals when that bound is reached and reports them as
 matches every submitted identifier and returned run ID, compares handler
 counts and checks queue depth. The same database retains history across
 windows. No data or traffic goes to a production broker.
+
+### Isolated sustained trials
+
+Run `bash tests/transports/p8.sh "$out" p11` to recreate the internal network,
+database, million historical runs, engines, broker and workers for every
+scenario. The wrapper continues after a failed trial and exits nonzero if
+any failed. Each trial stores the summary in its own p9.log and independent
+database counts by status in final.txt. The generator still reports skipped
+arrivals as a capacity failure, even if every submitted run completes.
+
+An outstanding slot belongs to one input ID. A claim, exhausted start retries
+or 120 seconds without a claim releases the slot. Late claims cannot release
+another ID. Slot expiry (`expired_slots`) is independent of task timeouts.
+HTTP jobs are bounded separately. Compare `submitted`, `accepted_total`,
+`db_distinct`, `db_total`, `handler_calls` and `completed` after drainage.
+Use `completed_in_window` divided by the window for sustained throughput.

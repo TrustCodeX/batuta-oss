@@ -20,6 +20,9 @@ window = (
     int(os.environ.get("P10_SECONDS") or 900) if sustained else (4 if burst else 10)
 )
 max_pending = 4096
+scenario = os.getenv("P11_SCENARIO")
+outstanding = {}
+
 
 now = time.monotonic
 hosts = ["js1", "js2", "js3"]
@@ -59,6 +62,7 @@ async def observe(p):
         event, value, *rest = raw.decode().split()
         if event == "claim":
             claims[value] += 1
+            outstanding.pop(value, None)
             active.add(rest[0])
         elif event == "offline":
             offline.add(value)
@@ -115,6 +119,7 @@ def snapshot(prefix, since, cutoff):
 
 async def trial(client, js, rate, proc, failure=True):
     prefix = flow + "-" + str(rate) + ("-loss-" if failure else "-steady-")
+    outstanding.clear()
     claims.clear()
     count = rate * window
     receipts = {}
@@ -186,12 +191,14 @@ async def trial(client, js, rate, proc, failure=True):
                 retries[type(e).__name__] += 1
             await asyncio.sleep(0.05 * 2**k)
         retries["exhausted"] += 1
+        outstanding.pop(key, None)
 
     since = time.time()
     t = now()
     fault = asyncio.create_task(fail())
     jobs = set()
     submitted = 0
+    released = 0
     next_log = 30
     log(begin=since, rate=rate, failure=failure, seconds=window)
     for i in range(count):
@@ -217,10 +224,18 @@ async def trial(client, js, rate, proc, failure=True):
             for job in finished:
                 job.result()
             jobs -= finished
-        if sustained and (
-            submitted - len(claims) >= max_pending or len(jobs) >= max_pending
-        ):
+        # Expiration only releases generator capacity. Late results remain
+        # in the SQL, receipt and duplicate checks.
+        while outstanding:
+            oldest = next(iter(outstanding))
+            if outstanding[oldest] > now():
+                break
+            del outstanding[oldest]
+            released += 1
+        if sustained and (len(outstanding) >= max_pending or len(jobs) >= max_pending):
             continue
+        if sustained:
+            outstanding[prefix + str(i)] = now() + 120
         submitted += 1
         jobs.add(asyncio.create_task(submit(i)))
     if sustained:
@@ -230,7 +245,7 @@ async def trial(client, js, rate, proc, failure=True):
     log(rate=rate, accepted=len(receipts), **stats)
     deadline = now() + 180
     if sustained:
-        while len(claims) < len(receipts) and now() < deadline:
+        while outstanding and now() < deadline:
             await asyncio.sleep(0.5)
         await asyncio.sleep(1)
     while True:
@@ -260,6 +275,10 @@ async def trial(client, js, rate, proc, failure=True):
         scheduled=count,
         submitted=submitted,
         not_submitted=count - submitted,
+        expired_slots=released,
+        db_distinct=len({r[1] for r in rows}),
+        db_total=len(rows),
+        without_record=submitted - len({r[1] for r in rows}),
         completed_in_window=sum(r[2] == "COMPLETED" and r[4] for r in rows),
         wire_in_window=sum(x <= t + window for x in wire.values()),
         scheduled_per_sec=round(submitted / (sent[-1] - t), 1) if sent else 0,
@@ -367,8 +386,10 @@ async def main():
             results = []
             for rate in (1000,) if burst and not sustained else (300, 500, 1000):
                 for failure in (False, True) if sustained else (True,):
+                    if scenario and scenario != f"{rate}-{int(failure)}":
+                        continue
                     results.append(await trial(client, js, rate, proc, failure))
-            if not all(results):
+            if not results or not all(results):
                 raise RuntimeError(results)
         finally:
             if proc.returncode is None:
