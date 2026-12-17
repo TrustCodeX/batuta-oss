@@ -159,6 +159,7 @@ func (a *api) router() http.Handler {
 		{"PUT /api/projects/{id}", a.putProject},
 		{"PUT /api/workflows/{name}/project", a.putWorkflowProject},
 		{"POST /api/workflows/validate", a.validateWorkflow},
+		{"POST /api/workflows/test-step", a.testStep},
 		{"GET /api/workflows/{name}/versions", a.workflowVersions},
 		{"GET /api/workflows/{name}/diff", a.workflowDiff},
 		{"GET /api/overview", a.overview},

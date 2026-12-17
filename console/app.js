@@ -54,7 +54,7 @@ const workflowRunsLink = name => "#/runs?" + new URLSearchParams({ workflow: nam
 const definitionLink = d => "#/workflows/" + segment(d.name) + "/" + Number(d.version);
 const projectLink = id => "#/projects/" + segment(id);
 const builderLink = d => d ? "#/workflows/edit/" + segment(d.name) + "/" + Number(d.version) : "#/workflows/new";
-const editorUI = extensions => ({ extensions, escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
+const editorUI = extensions => ({ extensions, confirmation, replayHeaders, escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
 const writeButton = (label, action, type) => isAdmin() ? button(label, action, type) : "";
 const button = (label, action, type = "") => '<button class="button ' + type + '" data-action="' + action + '" type="button">' + label + '</button>';
 const empty = (title, description = "") => '<div class="empty"><strong>' + title + '</strong>' + (description ? '<p>' + description + '</p>' : "") + '</div>';

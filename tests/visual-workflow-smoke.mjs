@@ -456,6 +456,108 @@ try {
   assert.equal(mappedRun.status, "COMPLETED");
   assert.equal(mappedRun.output.valor, 42);
 
+  // Execute only the selected node, then drag live fields into a downstream node.
+  const singleName = name + "-single";
+  await page.goto(base + "/#/workflows/new");
+  await field("Nome do workflow").fill(singleName);
+  await button("Testar etapa").click();
+  const available = page.getByRole("region", { name: "Dados disponíveis" });
+  const results = page.getByRole("region", { name: "Resultado do teste" });
+  const inputGroup = step.locator('[data-parameters="input"]');
+  const testJSON = available.getByRole("textbox", { name: "Entrada de teste (JSON)" });
+  await available.getByText("Editar JSON", { exact: true }).click();
+  await testJSON.fill('{"pedido":{"itens":[{"valor":42,"ativo":false}]}}');
+  await button("Aplicar dados").click();
+  await button("Mapear pedido de Entradas do workflow").click();
+  const executeNode = async () => {
+    await button("Executar etapa").click();
+    await results.getByText("Concluída", { exact: true }).waitFor();
+  };
+  await executeNode();
+  assert.match(await results.innerText(), /42/);
+  await button("+ Próxima etapa").click();
+  await choose("Definir dados");
+  await field("ID da etapa").fill("resumo");
+  const sourceField = key => available.getByRole("button", { name: "Mapear pedido.itens[0]." + key + " de iniciar", exact: true });
+  await sourceField("valor").dragTo(inputGroup);
+  const keys = inputGroup.getByLabel("Chave", { exact: true });
+  await keys.fill("total");
+  await inputGroup.getByRole("button", { name: "+ Parâmetro" }).click();
+  await keys.last().fill("ativo");
+  await sourceField("ativo").dragTo(inputGroup.getByLabel("Valor", {exact:true}));
+  await executeNode();
+  const readResult = async () => JSON.parse(await results.locator("pre").last().textContent());
+  assert.deepEqual(await readResult(), { total: 42, ativo: false });
+  await button("Abrir iniciar").click();
+  await available.getByText("Editar JSON", { exact: true }).click();
+  await testJSON.fill('{"pedido":{"itens":[{"valor":0,"ativo":true}]}}');
+  await executeNode();
+  await button("Abrir resumo").click();
+  await results.getByText("Sem resultado", { exact: true }).waitFor();
+  for (const width of [280, 360]) {
+    await page.setViewportSize({ width, height: 780 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert((await button("Trocar tipo").boundingBox()).height < 60);
+  }
+  await executeNode();
+  assert.deepEqual(await readResult(), { total: 0, ativo: true });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await button("Voltar ao diagrama").click();
+  await button("Publicar versão").click();
+  await page.waitForURL("**/#/workflows/" + singleName + "/1");
+  const single = await api("/api/workflows/" + singleName + "/1");
+  assert.equal(single.steps.length, 2);
+  assert.deepEqual(single.steps[1].input, { total: "${iniciar.output.pedido.itens[0].valor}", ativo: "${iniciar.output.pedido.itens[0].ativo}" });
+  assert(!JSON.stringify(single).includes('"valor":42'));
+
+  const replayed = await api("/api/workflows/" + singleName + "/1/start", "POST", {
+    input: { pedido: { itens: [{ valor: 37, ativo: true }] } },
+  }, 201);
+  assert.equal(replayed.status, "COMPLETED");
+  assert.deepEqual(replayed.tasks.resumo[0].input, { total: 37, ativo: true });
+
+  // A human task should only exist after explicit confirmation.
+  await page.goto(base + "/#/workflows/new");
+  await button("Escolher primeira etapa").click();
+  await choose("Pedir aprovação");
+  await field("ID da etapa").fill("revisar");
+  await button("Testar etapa").click();
+  await available.getByText("+ Novo campo").click();
+  await available.getByLabel("Nome do campo").fill("limite");
+  await available.getByLabel("Tipo do campo").selectOption("number");
+  await button("Adicionar campo").click();
+  await available.getByLabel("limite", { exact: true }).fill("85");
+  await button("Aplicar dados").click();
+  await button("Mapear limite de Entradas do workflow").click();
+  await button("Executar etapa").click();
+  const dispatch = results.getByRole("button", { name: "Executar ação real" });
+  const confirmation = page.getByRole("dialog", { name: "Executar esta ação de verdade?" });
+  await dispatch.click();
+  await confirmation.waitFor();
+  assert.equal(await confirmation.locator(":focus").innerText(), "Voltar");
+  await confirmation.getByRole("button", { name: "Voltar" }).click();
+  await results.getByText("Usar saída de exemplo").click();
+  await results.getByRole("textbox", { name: "Saída de exemplo (JSON)" }).fill('{"conferido":false}');
+  await button("Usar exemplo").click();
+  await results.getByText("Exemplo", { exact: true }).waitFor();
+  assert.deepEqual(await readResult(), { conferido: false });
+  assert.equal(await results.getByRole("link").count(), 0);
+  await button("Executar etapa").click();
+  await dispatch.click();
+  await confirmation.getByRole("button", { name: "Executar ação real" }).click();
+  const testRunLink = results.getByRole("link", { name: /Abrir execução de teste/ });
+  const testRun = await api("/api" + (await testRunLink.getAttribute("href")).slice(1));
+  assert.deepEqual(Object.keys(testRun.tasks), ["revisar"]);
+  assert.equal(testRun.tasks.revisar[0].input.limite, 85);
+  await api("/api/tasks/" + testRun.tasks.revisar[0].id + "/resolve", "POST", { output: { conferido: true } });
+  await results.getByText("Concluída", { exact: true }).waitFor();
+  assert.equal((await readResult()).conferido, true);
+  await button("+ Próxima etapa").click();
+  await choose("Definir dados");
+  await button("Mapear conferido de revisar").click();
+  await executeNode();
+  assert.deepEqual(await readResult(), { conferido: true });
+
   const loopName = name + "-loop";
   const loopPath = "/api/workflows/" + loopName;
   const originalBody = [
