@@ -118,7 +118,9 @@ func openPostgres(connection, importPath string) (*Store, error) {
 		return nil, fmt.Errorf("configuração PostgreSQL inválida")
 	}
 	db.SetMaxOpenConns(postgresPoolSize)
-	db.SetMaxIdleConns(4)
+	// Keep burst capacity warm across probe, credential and claim queries.
+	// Idle sessions still expire and the total connection budget stays fixed.
+	db.SetMaxIdleConns(postgresPoolSize)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	pg := &postgresStore{
 		revisionMetrics: newRevisionMetrics(),
