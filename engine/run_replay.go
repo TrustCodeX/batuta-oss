@@ -26,13 +26,23 @@ func newRunReplay(r *http.Request, scope, target string, body any) (runReplay, e
 	return runReplay{key: fingerprint([]string{scope, target, key}), fingerprint: fingerprint(body)}, nil
 }
 
+type runLookup func(string) (*Run, error)
+
+func (s *State) lookupRun(id string) (*Run, error) {
+	return s.Runs[id], nil
+}
+
 func (s *State) replayRun(replay runReplay) (*Run, error) {
+	return s.replayRunWith(replay, s.lookupRun)
+}
+
+func (s *State) replayRunWith(replay runReplay, lookup runLookup) (*Run, error) {
 	if receipt, ok := s.RunOperationReceipts[replay.key]; ok {
 		if receipt.Fingerprint != replay.fingerprint {
 			return nil, problem(409, "a chave já foi usada com outra entrada")
 		}
-		if run := s.Runs[receipt.RunID]; run != nil {
-			return run, nil
+		if run, err := lookup(receipt.RunID); err != nil || run != nil {
+			return run, err
 		}
 		return nil, problem(409, "a execução associada à chave não está disponível")
 	}
@@ -60,13 +70,15 @@ func (a *api) performRunAction(r *http.Request, action string, restart *restartR
 		}
 	}
 	var next *Run
-	err := a.store.update(func(s *State) error {
-		existing := s.Runs[id]
+	err := a.store.updateRunAction(func(s *State, lookup runLookup) error {
+		existing, err := lookup(id)
+		if err != nil {
+			return err
+		}
 		if existing == nil || !authenticatedPrincipal(r).allowsWorkflow(existing.Definition.Name) {
 			return problem(404, "execução não encontrada")
 		}
-		var err error
-		next, err = s.replayRun(replay)
+		next, err = s.replayRunWith(replay, lookup)
 		if next != nil || err != nil {
 			return err
 		}

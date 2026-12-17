@@ -211,3 +211,44 @@ func TestManualScheduleReplayOnlyFiresOnce(t *testing.T) {
 		t.Fatalf("replay of an already accepted request should survive schedule deletion")
 	}
 }
+
+func TestPostgresRestartOnlyReadsRelevantHistory(t *testing.T) {
+	db, dsn := notificationDB(t)
+	open := func() http.Handler {
+		store, err := openPostgres(dsn, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.close() })
+		return (&api{store, testAdmin, testWorker}).router()
+	}
+	h, other := open(), open()
+	const workflow = "/api/workflows/mapped/1"
+	call(t, h, "PUT", workflow, testAdmin, `{"steps":[{"id":"first","type":"SET","input":{"total":"${workflow.input.total}"}},{"id":"second","after":["first"],"type":"SET","input":{"value":"${first.output.total}"}}],"output":{"value":"${second.output.value}"}}`, 201)
+	first := parse[Run](t, call(t, h, "POST", workflow+"/start", testAdmin, `{"input":{"total":42}}`, 201))
+	// An unrelated terminal record that would fail decoding in a full snapshot.
+	if _, err := db.Exec(`INSERT INTO batuta_record(bucket, record_key, payload) VALUES ('runs','unrelated','{"id":"unrelated","status":"COMPLETED","input":"invalid"}')`); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/runs/" + first.ID + "/restart"
+	const body = `{"input":{"total":0}}`
+	var id string
+	for _, replica := range []http.Handler{other, h} {
+		resp := replayCall(replica, path, "replace", body)
+		if resp.Code != 200 {
+			t.Fatalf("restart: %d %s", resp.Code, resp.Body)
+		}
+		run := parse[Run](t, resp.Body.Bytes())
+		if run.Status != "COMPLETED" || run.Previous != first.ID || run.Output["value"] != float64(0) || (id != "" && id != run.ID) {
+			t.Fatalf("unexpected restart: %+v", run)
+		}
+		id = run.ID
+	}
+	if replayCall(h, path, "replace", "").Code != 409 {
+		t.Fatal("different payload reused the receipt")
+	}
+	same := parse[Run](t, call(t, other, "POST", path, testAdmin, "", 200))
+	if same.ID == id || same.Output["value"] != float64(42) {
+		t.Fatalf("unexpected inherited input: %+v", same)
+	}
+}
