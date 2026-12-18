@@ -160,3 +160,143 @@ Both runs accepted the offered load and cleared the backlog after the broker ret
 With 8 outstanding workflows, the producer kept more work locally during the outage. Even including that wait, p95 was lower in this pair of samples. Early reminders can produce redundant polls, especially with 64 outstanding workflows. Compare empty claims as well as latency before tuning. One sample per limit and simulated effects cannot establish exactly-once delivery in external systems.
 
 The [64-slot query plan](sustained-100k/64/plans.txt) scanned four rows in the active projection and took 1.701 ms overall. This is one diagnostic snapshot. Monitor dead tuples and vacuum behavior on longer runs.
+
+### JetStream recovery with 500 and 1,000 workers
+
+Prepare the ARM64 candidate and runner as above, then run `bash tests/transports/p8.sh "$out"`
+from the repository root with Docker, Python 3, OpenSSL and several GiB of free space.
+The script seeds one million synthetic completed runs on PostgreSQL 17, keeps
+history across sizes and removes its isolated containers on exit. Logs stay under
+the output directory.
+
+Each worker uses its own NATS connection and pull subscription. They share an
+event loop and HTTP pool in one external container. The test verifies that all
+pulls are waiting on one durable consumer (limit 2,048) before starting work.
+It measures recovery at a target of 150 starts/s, not saturation or 1,000 processes.
+
+1. Submit 1,200 tasks and drain the queue.
+2. Kill the standalone broker, accept 300 starts and wait three seconds after
+   submission. Restart the broker with storage intact. Measure the last reconnect,
+   first completion and last completion from the restart request.
+3. Run 300 more tasks. Kill engine A while one additional lease is held, then
+   complete that task via B and run 300 tasks with only B available.
+4. Restart A, check both readiness endpoints and run 1,200 more tasks.
+5. Check all 3,301 inputs and returned IDs against completed PostgreSQL rows,
+   reject duplicate claims and verify an empty task queue.
+
+Starts use idempotency keys. The HTTP client alternates endpoints on transient
+failures. This exercises client failover, not a load balancer, database failover,
+loss of JetStream storage or exactly-once external effects. Latency includes
+the time from the initial start request through the completion response.
+
+The runner staggers NATS reconnect intervals from 400 to 800 ms. For HTTP it
+makes up to nine attempts with randomized exponential delays capped at one
+second. Retry counters in the result are grouped by phase, operation, engine
+(0 for A, 1 for B) and exception class or HTTP status. The retry policy is
+local to the benchmark. An interrupted run without the final database check
+is inconclusive even when every client reconnected.
+
+### Reproduce the original 1,000-client policy
+
+Run `P8_REPLAY=1 bash tests/transports/p8.sh "$out"` for three rounds of the
+original Python worker policy with error instrumentation. Each round uses
+1,000 independent clients, a common 400 ms broker retry, and six alternating
+HTTP attempts with linear 20 ms increments. Connection errors, response codes,
+and the phase are recorded even on failure. The six attempts allow only 300 ms
+of scheduled sleeps before the last request, excluding time in requests.
+A successful replay cannot establish what caused an earlier failure.
+Engine logs and a final database count are saved even on early termination.
+
+### Three-replica JetStream with the Go SDK
+
+Prepare the candidate and runner above. Run from the repository root with an
+absolute Docker-shared output path, a Python 3 host and ARM64 Docker.
+
+```bash
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C examples/jetstream build -o "$out/p9workers" ./p9workers
+bash tests/transports/p8.sh "$out" p9
+P9_BURST=1 bash tests/transports/p8.sh "$out" p9
+```
+
+The default experiment runs ten-second windows targeting 300, 500 and 1,000
+starts per second in sequence. It uses 1,024 producer connections. The separate
+burst uses a fresh database and 4,096 producer connections for four seconds
+at 1,000 starts per second. The Go binary runs 1,000 SDK workers with individual
+NATS connections and a shared HTTP pool in an external container. Only its
+queue-scoped credential is passed to the Go process.
+
+The host kills the current stream leader three seconds into each window
+(one second for the burst). It restarts the same container after observing a
+different stream leader and a live consumer leader, with at least five seconds
+offline. The consumer and stream both have three replicas. Their leaders may
+differ. The controller verifies that followers are current before proceeding.
+All broker processes run on one Docker host. This excludes host failure,
+quorum loss and loss of broker storage.
+
+- `scheduled_per_sec` counts client submissions. `wire_in_window` counts unique
+  start requests at the HTTP header-send hook, and `accepted_in_window` counts
+  successful responses within the window. Neither measures completions.
+- `election_ms` includes Docker command time, polling and consumer availability.
+  `sync_ms` runs from Docker start returning until both replica groups are current.
+- `p95_ms` is PostgreSQL run creation to final update, excluding producer wait.
+  `elapsed_s` includes the failure, client retries, drain and reconciliation.
+- The run fails on missing or unexpected IDs, duplicate handler calls, pending
+  work, or disconnected clients failing to rejoin. Starts reuse their idempotency
+  keys. The synthetic handler sleeps for 5 ms without external effects.
+
+### Sustained granular writes
+
+Use the same ARM64 engine and Go workers as the three-replica test. Build the
+candidate from this checkout. Run `bash tests/transports/p8.sh "$out" p10`.
+Both engines enable `BATUTA_GRANULAR_RUNS=true`. The generator runs paired
+900-second windows in ascending order at 300, 500 and 1,000 scheduled starts/s.
+The second window at each rate kills the current stream leader halfway through.
+For a short smoke test set `P10_SECONDS=30`. The full experiment takes over
+90 minutes including seeding, draining and checking the database.
+
+The producer allows up to 4,096 starts awaiting claims or HTTP responses.
+It skips scheduled arrivals when that bound is reached and reports them as
+`not_submitted`. Those arrivals never become Batuta runs. Compare
+`wire_in_window`, `accepted_in_window`, `completed_in_window` and final
+`completed` separately. The last includes drain time. The database check
+matches every submitted identifier and returned run ID, compares handler
+counts and checks queue depth. The same database retains history across
+windows. No data or traffic goes to a production broker.
+
+### Isolated sustained trials
+
+Run `bash tests/transports/p8.sh "$out" p11` to recreate the internal network,
+database, million historical runs, engines, broker and workers for every
+scenario. The wrapper continues after a failed trial and exits nonzero if
+any failed. Each trial stores the summary in its own p9.log and independent
+database counts by status in final.txt. The generator still reports skipped
+arrivals as a capacity failure, even if every submitted run completes.
+
+An outstanding slot belongs to one input ID. A claim, exhausted start retries
+or 120 seconds without a claim releases the slot. Late claims cannot release
+another ID. Slot expiry (`expired_slots`) is independent of task timeouts.
+HTTP jobs are bounded separately. Compare `submitted`, `accepted_total`,
+`db_distinct`, `db_total`, `handler_calls` and `completed` after drainage.
+Use `completed_in_window` divided by the window for sustained throughput.
+
+### Audit batches and PostgreSQL 17 commit latency
+
+Run `bash tests/transports/p8.sh "$out" p12` with the same binaries as p11.
+This adds the 200/s reference pair, enables batched audit retention, and
+measures WAL and I/O time with PostgreSQL durability settings unchanged.
+`postgres.stats` contains three-second samples in the column order of p12.sql.
+Use differences of cumulative counters over the load window. The last columns
+are instantaneous observations. A wait count is a sampled session, not a
+duration. Checkpoint write time includes pacing. The two .commit files contain
+Prometheus commit histograms captured after drainage. Sum corresponding buckets
+before calculating quantile bounds. Only successful commits are included.
+
+### Worker batches
+
+Run `bash tests/transports/p8.sh "$out" p13` to enable worker batching
+and add 250 starts/s to the P12 matrix. With one fresh database per
+scenario, allow at least 150 minutes plus seeding and drainage. Compare
+successful settlement commits with handler calls, and check each database
+outcome independently. Queue commits can include empty polls. A run that
+skips scheduled arrivals fails the load criterion even if all sent IDs
+reconcile. Discard interrupted measurements with gaps in postgres.stats.

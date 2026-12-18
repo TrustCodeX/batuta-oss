@@ -901,6 +901,11 @@ func (a *api) settleTask(ctx context.Context, id, action string, data taskUpdate
 		s.advance(run, now)
 		return nil
 	}
+	if a.store.pg != nil && a.store.pg.workerBatches && receipt != "" {
+		if handled, err := a.store.groupSettlement(id, actingWorker(ctx), handle); handled || err != nil {
+			return err
+		}
+	}
 	if handled, err := a.store.settleIndependent(id, actingWorker(ctx), handle); handled || err != nil {
 		return err
 	}

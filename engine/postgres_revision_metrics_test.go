@@ -22,6 +22,7 @@ func revisionScrape(t *testing.T, s *Store) string {
 }
 
 func TestPostgresRevisionMetrics(t *testing.T) {
+	t.Setenv("BATUTA_GRANULAR_RUNS", "false")
 	_, dsn := notificationDB(t)
 	s, err := openPostgres(dsn, "")
 	if err != nil {
@@ -133,6 +134,7 @@ func TestPostgresRevisionAbortBeforeLock(t *testing.T) {
 }
 
 func TestPostgresRevisionFallback(t *testing.T) {
+	t.Setenv("BATUTA_GRANULAR_RUNS", "false")
 	_, dsn := notificationDB(t)
 	s, err := openPostgres(dsn, "")
 	if err != nil {
@@ -154,6 +156,36 @@ func TestPostgresRevisionFallback(t *testing.T) {
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+func TestTransactionScrapeWithoutHistory(t *testing.T) {
+	_, dsn := notificationDB(t)
+	s, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &api{s, testAdmin, testWorker}
+	router := a.router()
+	call(t, router, "PUT", "/api/workflows/simple/1", testAdmin, `{"steps":[{"id":"work","type":"WORKER","queue":"job"}]}`, 201)
+	call(t, router, "POST", "/api/workflows/simple/1/start", testAdmin, "{}", 201)
+	s.close()
+	for _, authorized := range []bool{false, true} {
+		req := httptest.NewRequest("GET", "/metrics?scope=transactions", nil)
+		if authorized {
+			req.Header.Set("Authorization", "Bearer "+testAdmin)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if !authorized {
+			if w.Code != 401 {
+				t.Fatalf("unauthorized status %d", w.Code)
+			}
+			continue
+		}
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `phase="commit",scope="start"} 1`) {
+			t.Fatalf("commit scrape status %d, expected a successful start commit", w.Code)
 		}
 	}
 }

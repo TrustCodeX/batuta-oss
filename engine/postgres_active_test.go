@@ -68,7 +68,7 @@ func TestConcurrentKeyedWorkerStarts(t *testing.T) {
 	var active, starts, drift int
 	err = db.QueryRow(`SELECT (SELECT count(*) FROM batuta_active_run),
  (SELECT count(*) FROM batuta_record WHERE bucket='audit' AND payload->>'action'='run.start'),
- entries-(SELECT count(*) FROM batuta_record WHERE bucket='audit') FROM batuta_audit_size`).Scan(&active, &starts, &drift)
+ entries-(SELECT count(*) FROM batuta_record WHERE bucket='audit' AND NOT audit_batched) FROM batuta_audit_size`).Scan(&active, &starts, &drift)
 	if err != nil || active != 0 || starts != 1 || drift != 0 {
 		t.Fatalf("active=%d starts=%d drift=%d err=%v", active, starts, drift, err)
 	}

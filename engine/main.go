@@ -171,6 +171,25 @@ func main() {
 			}
 		}
 	}()
+	if store.pg != nil && store.pg.batchedAudit {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					op, cancel := context.WithTimeout(ctx, storageTimeout)
+					err := store.compactAudit(op)
+					cancel()
+					if err != nil && ctx.Err() == nil {
+						log.Printf("audit cleanup: %v", err)
+					}
+				}
+			}
+		}()
+	}
 	retentionDone := make(chan struct{})
 	go func() { defer close(retentionDone); store.runRetention(ctx, keepHistory) }()
 	shutdownDone := make(chan struct{})

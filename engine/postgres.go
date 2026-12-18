@@ -33,6 +33,7 @@ ALTER TABLE batuta_record ADD COLUMN IF NOT EXISTS run_created_at timestamptz;
 UPDATE batuta_record
 SET run_created_at = (payload->>'createdAt')::timestamptz
 WHERE bucket='runs' AND run_created_at IS NULL;
+ALTER TABLE batuta_record ADD COLUMN IF NOT EXISTS audit_batched boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS batuta_run_history_order
 ON batuta_record (run_created_at DESC, record_key) WHERE bucket='runs';
 CREATE INDEX IF NOT EXISTS batuta_active_runs ON batuta_record (record_key)
@@ -54,7 +55,9 @@ const aggregateState = `(
     SELECT jsonb_object_agg(bucket, records)::text
     FROM (
         SELECT bucket, jsonb_object_agg(record_key, payload) AS records
-        FROM batuta_record GROUP BY bucket
+        FROM (SELECT bucket, record_key, payload FROM batuta_record WHERE bucket <> 'audit'
+          UNION ALL (SELECT bucket,record_key,payload FROM batuta_record WHERE bucket='audit'
+          ORDER BY ` + newestAudit + ` LIMIT 5000)) visible GROUP BY bucket
     ) AS buckets
 )`
 
@@ -104,11 +107,17 @@ func activeState(state State) State {
 }
 
 type postgresStore struct {
+	workerBatches    bool
+	pollGroup        workerGroup[pollGroupKey, pollJob]
+	settleGroup      workerGroup[workerAuthorization, settleJob]
 	revisionMetrics  *revisionMetrics
 	db               *sql.DB
 	pollSlots        chan struct{}
 	independentSlots chan struct{}
 	revision         int64
+	epochs           runEpochs
+	granular         bool
+	batchedAudit     bool
 	executionOnly    bool
 }
 
@@ -124,10 +133,13 @@ func openPostgres(connection, importPath string) (*Store, error) {
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	pg := &postgresStore{
 		revisionMetrics: newRevisionMetrics(),
+		batchedAudit:    os.Getenv("BATUTA_BATCHED_AUDIT") == "true",
 		db:              db, revision: -1,
+		granular:         os.Getenv("BATUTA_GRANULAR_RUNS") == "true",
 		pollSlots:        make(chan struct{}, postgresPoolSize/2),
 		independentSlots: make(chan struct{}, postgresPoolSize/4),
 	}
+	pg.workerBatches = pg.granular && os.Getenv("BATUTA_WORKER_BATCHES") == "true"
 	s := &Store{pg: pg, state: emptyState()}
 	if err = s.initializePostgres(importPath); err != nil {
 		db.Close()
@@ -150,8 +162,15 @@ func (s *Store) initializePostgres(importPath string) error {
 	if _, err = tx.ExecContext(ctx, postgresDDL+historyFunctions); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL+activeDDL); err != nil {
+	if _, err = tx.ExecContext(ctx, postgresWorkerQueueDDL+reminderDDL+activeDDL+runEpochDDL); err != nil {
 		return err
+	}
+	if s.pg.batchedAudit {
+		// One-way marker. After a switch back, legacy evictions must continue
+		// considering batched rows until they age out.
+		if _, err = tx.ExecContext(ctx, "UPDATE batuta_audit_size SET mixed=true WHERE id=1 AND NOT mixed"); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -214,46 +233,26 @@ func (s *Store) refreshProjection(kind projectionKind) error {
 	executionOnly := kind == executionProjection
 	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
 	defer cancel()
-	var revision int64
-	var raw sql.NullString
 	aggregate := aggregateActiveState
 	if executionOnly {
 		aggregate = aggregateExecutionState
 	}
-	// Presence changes independently. Use the same MVCC snapshot for both
-	// projections and fetch just workers on an otherwise valid cache hit.
-	hit := "NULL"
-	if kind == presenceProjection {
-		hit = `(SELECT coalesce(jsonb_object_agg(record_key,payload),'{}'::jsonb)::text FROM batuta_record WHERE bucket='workers')`
-	}
-	query := `SELECT revision, CASE WHEN revision = $1 THEN ` + hit + ` ELSE ` + aggregate + ` END FROM batuta_revision WHERE id=1`
 	cached := s.pg.revision
 	if s.pg.executionOnly && !executionOnly {
 		cached = -1
 	}
-	if err := s.pg.db.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
-		return err
-	}
-	if revision == cached {
-		if kind == presenceProjection {
-			var workers map[string]Worker
-			if err := json.Unmarshal([]byte(raw.String), &workers); err != nil {
-				return err
-			}
-			s.state.Workers = workers
-		}
-		return nil
-	}
-	state, err := decodeState([]byte(raw.String))
+	v, state, err := s.projectionSnapshot(ctx, s.pg.db, aggregate, cached, kind == presenceProjection)
 	if err != nil {
 		return err
 	}
-	previous := s.state
-	if revision != s.pg.revision {
+	if v.revision != s.pg.revision || v.epochs != s.pg.epochs {
 		s.notifyWatchers()
-		s.notifyQueues(previous, state)
+		s.notifyQueues(s.state, state)
 	}
-	s.pg.revision, s.state, s.pg.executionOnly = revision, state, executionOnly
+	if v.revision != cached {
+		s.pg.executionOnly = executionOnly
+	}
+	s.pg.revision, s.pg.epochs, s.state = v.revision, v.epochs, state
 	return nil
 }
 
@@ -290,27 +289,17 @@ func (s *Store) postgresSnapshot() (State, error) {
 // Read the data and revision from one MVCC snapshot. Prepare an isolated
 // copy before excluding dispatchers. Never retry a mutation callback: it may
 // produce a response, write an export, or consume an external resource.
-func (s *Store) preparePostgresChange(ctx context.Context, tx *sql.Tx, aggregate string, cached int64) (int64, []byte, State, error) {
-	var revision int64
-	var raw []byte
-	query := "SELECT revision, CASE WHEN revision=$1 THEN NULL ELSE " + aggregate + " END FROM batuta_revision WHERE id=1"
-	if err := tx.QueryRowContext(ctx, query, cached).Scan(&revision, &raw); err != nil {
-		return 0, nil, State{}, err
-	}
-	current := s.state
-	if revision != cached {
-		var err error
-		current, err = decodeState(raw)
-		if err != nil {
-			return 0, nil, State{}, err
-		}
+func (s *Store) preparePostgresChange(ctx context.Context, tx *sql.Tx, aggregate string, cached int64) (projectionVersion, []byte, State, error) {
+	v, current, err := s.projectionSnapshot(ctx, tx, aggregate, cached, false)
+	if err != nil {
+		return v, nil, State{}, err
 	}
 	before, err := json.Marshal(current)
 	if err != nil {
-		return 0, nil, State{}, err
+		return v, nil, State{}, err
 	}
 	next, err := decodeState(before)
-	return revision, before, next, err
+	return v, before, next, err
 }
 
 func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, aggregate string, fn func(context.Context, *sql.Tx, *State) error) error {
@@ -343,13 +332,28 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 	if err != nil {
 		return err
 	}
-	if observed != revision {
+	// The statement acquiring the fence can have an older MVCC snapshot.
+	var vector []byte
+	if err = tx.QueryRowContext(ctx, "SELECT array_to_json("+epochVector+")::text").Scan(&vector); err != nil {
+		return err
+	}
+	epochs, err := parseEpochs(vector)
+	if err != nil {
+		return err
+	}
+	if observed.revision != revision || observed.epochs != epochs {
 		// A peer committed during preparation. Reload under the fence once to
 		// guarantee progress even if the revision is changing continuously.
 		reload := time.Now()
 		_, before, next, err = s.preparePostgresChange(ctx, tx, aggregate, -1)
 		trace.reload = time.Since(reload)
 		if err != nil {
+			return err
+		}
+	}
+	// Hidden overflow must not resurface if a full writer removes a visible entry.
+	if !activeOnly {
+		if _, err = tx.ExecContext(ctx, trimAudit, maxAuditEntries); err != nil {
 			return err
 		}
 	}
@@ -387,11 +391,11 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 		return err
 	}
 	cached := activeState(next)
-	if revision != previousRevision {
+	if revision != previousRevision || epochs != s.pg.epochs {
 		s.notifyWatchers()
 		s.notifyQueues(previous, cached)
 	}
-	s.state, s.pg.revision, s.pg.executionOnly = cached, revision, executionOnly
+	s.state, s.pg.revision, s.pg.executionOnly, s.pg.epochs = cached, revision, executionOnly, epochs
 	return nil
 }
 
@@ -435,14 +439,34 @@ func writeRecords(ctx context.Context, tx *sql.Tx, before, after []byte) error {
 }
 
 // Batuta writes UTC RFC3339Nano. Strip the Z so whole seconds sort before
-// fractional seconds, preserving sub-microsecond ties by ID. LIMIT 0 skips
-// fetching eviction candidates while there is space.
-const trimAudit = `
+// fractional seconds, preserving sub-microsecond ties by ID.
+const newestAudit = `rtrim(payload->>'at','Z') COLLATE "C" DESC, record_key COLLATE "C" DESC`
+const auditExcess = `
 DELETE FROM batuta_record WHERE bucket='audit' AND record_key IN (
  SELECT record_key FROM batuta_record WHERE bucket='audit'
- ORDER BY rtrim(payload->>'at','Z') COLLATE "C", record_key COLLATE "C"
- LIMIT (SELECT greatest(entries - $1, 0) FROM batuta_audit_size WHERE id=1)
-)`
+ ORDER BY ` + newestAudit + ` OFFSET $1`
+const trimAudit = auditExcess + `)`
+
+// Multiple replicas may sweep. Serialize only sweepers and legacy evictions.
+// The epoch fence protects full-state mutations. Independent inserts proceed.
+func (s *Store) compactAudit(ctx context.Context) error {
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "LOCK TABLE batuta_run_epoch IN ROW EXCLUSIVE MODE"); err != nil {
+		return err
+	}
+	var acquired bool
+	if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(712093220)").Scan(&acquired); err != nil || !acquired {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, auditExcess+" LIMIT 2048)", maxAuditEntries); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 func (s *Store) readAudit(fn func(*State) any) (json.RawMessage, error) {
 	if s.pg == nil {
@@ -451,7 +475,7 @@ func (s *Store) readAudit(fn func(*State) any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), storageTimeout)
 	defer cancel()
 	var raw []byte
-	err := s.pg.db.QueryRowContext(ctx, `SELECT coalesce(jsonb_object_agg(record_key,payload),'{}'::jsonb) FROM batuta_record WHERE bucket='audit'`).Scan(&raw)
+	err := s.pg.db.QueryRowContext(ctx, `SELECT coalesce(jsonb_object_agg(record_key,payload),'{}'::jsonb) FROM (SELECT record_key,payload FROM batuta_record WHERE bucket='audit' ORDER BY `+newestAudit+` LIMIT $1) visible`, maxAuditEntries).Scan(&raw)
 	if err != nil {
 		return nil, err
 	}

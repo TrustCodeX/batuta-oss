@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"sort"
 	"time"
 )
@@ -165,10 +168,78 @@ func (s *State) schedulerDue(now time.Time) bool {
 }
 
 func (store *Store) tickIfDue(now time.Time) error {
-	runnable, err := store.readExecution(func(s *State) any { return s.schedulerDue(now) })
+	var ids []string
+	runnable, err := store.readExecution(func(s *State) any {
+		if store.pg == nil || !store.pg.granular {
+			return s.schedulerDue(now)
+		}
+		for _, schedule := range s.Schedules {
+			if schedule.Enabled && schedule.Next != nil && !schedule.Next.After(now) {
+				return true
+			}
+		}
+		if s.hasAdmissionCapacity() {
+			return true
+		}
+		var due []*Run
+		for _, run := range s.Runs {
+			if !s.nextActiveRun(run, now) {
+				continue
+			}
+			if run.Parent != "" || !independent(run.Definition) {
+				return true
+			}
+			due = append(due, run)
+		}
+		sort.Slice(due, func(i, j int) bool {
+			if due[i].Updated.Equal(due[j].Updated) {
+				return due[i].ID < due[j].ID
+			}
+			return due[i].Updated.Before(due[j].Updated)
+		})
+		for _, r := range due[:min(len(due), 64)] {
+			ids = append(ids, r.ID)
+		}
+		return len(ids) > 0
+	})
 	if err != nil || string(runnable) != "true" {
 		return err
 	}
+	if len(ids) > 0 {
+		handled, err := store.tickIndependent(ids, now)
+		if handled || err != nil {
+			return err
+		}
+	}
 	// A tick appends new schedule slots, but never reads past slots or worker presence.
 	return store.updateExecution(func(s *State) error { s.tick(now); return nil })
+}
+
+// Recheck under canonical row locks, skipping runs already owned by a peer.
+// A concurrent lease renewal can make a previously due run ineligible.
+func (store *Store) tickIndependent(ids []string, now time.Time) (bool, error) {
+	return store.independentUpdate("scheduler_batch", func(ctx context.Context, tx *sql.Tx, s *State) (bool, error) {
+		rows, err := tx.QueryContext(ctx, `SELECT payload FROM batuta_record WHERE bucket='runs' AND record_key=ANY($1::text[]) ORDER BY record_key FOR UPDATE SKIP LOCKED`, ids)
+		if err != nil {
+			return true, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return true, err
+			}
+			var run Run
+			if err := json.Unmarshal(raw, &run); err != nil {
+				return true, err
+			}
+			if run.Parent != "" || !independent(run.Definition) {
+				return false, nil
+			}
+			if s.nextActiveRun(&run, now) {
+				s.Runs[run.ID] = &run
+			}
+		}
+		return true, rows.Err()
+	}, func(s *State) error { s.tick(now); return nil })
 }

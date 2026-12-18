@@ -96,6 +96,7 @@ type queuePollDB interface {
 }
 
 type queuePollRequest struct {
+	workers               []string
 	queue, domain, worker string
 	count                 int
 	legacy                bool
@@ -146,9 +147,14 @@ func (p queuePollRequest) probe(ctx context.Context, db queuePollDB, now time.Ti
 func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, count int, legacy bool, watch *queueWatch) ([]*Claim, bool, error) {
 	// Leave connections available for workflow starts, results and the scheduler
 	// even when a large group of pollers wakes at once.
+	released := false
 	select {
 	case s.pg.pollSlots <- struct{}{}:
-		defer func() { <-s.pg.pollSlots }()
+		defer func() {
+			if !released {
+				<-s.pg.pollSlots
+			}
+		}()
 	case <-ctx.Done():
 		return nil, false, ctx.Err()
 	}
@@ -171,17 +177,23 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 		}
 		defer s.releaseQueueClaim(watch)
 	}
-	claims, fallback, err := p.claim(ctx, s.pg)
+	var claims []*Claim
+	var fallback bool
+	if s.pg.workerBatches && count == 1 && watch == nil && !legacy {
+		<-s.pg.pollSlots
+		released = true
+		claims, fallback, err = s.pg.groupPoll(ctx, p)
+	} else {
+		claims, fallback, err = p.claim(ctx, s.pg)
+	}
 	if err == nil && len(claims) > 0 {
 		s.notifyWatchers()
 	}
 	return claims, fallback, err
 }
 
-// Existing state mutations take FOR UPDATE on the revision row before reading
-// their snapshot. KEY SHARE is compatible across dispatchers but excludes
-// those mutations until the lease and run are committed. The last revision
-// UPDATE publishes the change to both new and old replicas' caches.
+// Lock before the authoritative probe. Both publication modes exclude
+// snapshot writers while allowing dispatchers to claim different runs.
 func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Claim, bool, error) {
 	tx, err := pg.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -189,7 +201,7 @@ func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Clai
 	}
 	trace := pg.revisionMetrics.trace(tx, "queue_poll", "queue")
 	defer trace.finish()
-	if _, err := trace.lock(ctx, true); err != nil {
+	if err := trace.lockRuns(ctx, pg.granular); err != nil {
 		return nil, false, err
 	}
 
@@ -212,7 +224,16 @@ func (p queuePollRequest) claim(ctx context.Context, pg *postgresStore) ([]*Clai
 	if len(claims) > 0 {
 		trace.caller = "queue_claim"
 		trace.publishing()
-		if _, err := tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`); err != nil {
+		if pg.granular {
+			ids := make([]string, len(claims))
+			for i, c := range claims {
+				ids[i] = c.RunID
+			}
+			err = publishRuns(ctx, tx, ids)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE batuta_revision SET revision=revision+1 WHERE id=1`)
+		}
+		if err != nil {
 			return nil, false, err
 		}
 	}
@@ -271,7 +292,11 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 					break
 				}
 				t.CredentialID = p.caller.ID
-				claims = append(claims, claimWorkerTask(candidate{run, t, step}, p.worker, p.legacy, now))
+				worker := p.worker
+				if len(p.workers) > 0 {
+					worker = p.workers[len(claims)]
+				}
+				claims = append(claims, claimWorkerTask(candidate{run, t, step}, worker, p.legacy, now))
 				runs[runID] = run
 				break
 			}
@@ -279,6 +304,9 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(runs) > 1 && len(p.workers) > 0 {
+		return claims, saveLockedRuns(ctx, tx, runs)
 	}
 	for id, run := range runs {
 		raw, err := json.Marshal(run)
@@ -290,4 +318,20 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 		}
 	}
 	return claims, nil
+}
+
+func saveLockedRuns(ctx context.Context, tx *sql.Tx, runs map[string]*Run) error {
+	data, err := json.Marshal(runs)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE batuta_record r SET payload=changes.value FROM jsonb_each($1::jsonb) changes WHERE r.bucket='runs' AND r.record_key=changes.key`, data)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && int(n) != len(runs) {
+		return errors.New("locked run disappeared")
+	}
+	return err
 }
