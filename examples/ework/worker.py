@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import time
+import sys
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -23,6 +24,24 @@ MANIFEST = {
         ]
     ],
 }
+
+
+def mark_progress():
+    path = os.getenv("BATUTA_HEALTH_FILE")
+    if path:
+        try:
+            with open(path, "w") as progress:
+                progress.write("ok")
+        except OSError:
+            logging.warning("Cannot update worker progress")
+
+
+def healthy():
+    try:
+        info = os.stat(os.environ["BATUTA_HEALTH_FILE"])
+    except (OSError, KeyError):
+        return False
+    return info.st_size == 2 and 0 <= time.time() - info.st_mtime < 120
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -219,6 +238,7 @@ class Worker:
         while True:
             if time.monotonic() >= heartbeat:
                 self.exchange("register", manifest=MANIFEST)
+                mark_progress()
                 heartbeat = time.monotonic() + 30
             for operation in (self.check, self.dispatch, self.notify):
                 try:
@@ -229,6 +249,8 @@ class Worker:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["healthcheck"]:
+        raise SystemExit(0 if healthy() else 1)
     os.umask(0o077)
     try:
         web_key = os.getenv("EWORK_API_KEY")

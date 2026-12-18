@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { createRequire } from "node:module";
@@ -11,6 +12,7 @@ const browser = await chromium.launch({
   headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+await startCoverage(page, import.meta.url);
 page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
@@ -139,5 +141,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("OK: execução, área visível e dados sob demanda com 1.200 e 2.000 nós");
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
 }

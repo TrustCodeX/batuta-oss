@@ -267,6 +267,7 @@ func (c engineCollector) Collect(ch chan<- prometheus.Metric) {
 }
 
 type requestMetrics struct {
+	report   errorReporter
 	scrape   http.Handler
 	requests *prometheus.CounterVec
 	latency  *prometheus.HistogramVec
@@ -319,6 +320,9 @@ func (m requestMetrics) instrument(next http.Handler) http.Handler {
 		response := &metricResponse{ResponseWriter: w}
 		m.active.Inc()
 		defer m.active.Dec()
+		if m.report != nil {
+			defer m.report.catchPanic(r)
+		}
 		next.ServeHTTP(response, r)
 		path := "unmatched"
 		if _, route, ok := strings.Cut(r.Pattern, " "); ok {
@@ -333,6 +337,9 @@ func (m requestMetrics) instrument(next http.Handler) http.Handler {
 		code := response.status
 		if code == 0 {
 			code = http.StatusOK
+		}
+		if m.report != nil && code >= 500 && path != "/readyz" && path != "/api/health" {
+			m.report(method+" "+path, code)
 		}
 		m.requests.WithLabelValues(path, method, strconv.Itoa(code)).Inc()
 		m.latency.WithLabelValues(path, method).Observe(time.Since(start).Seconds())

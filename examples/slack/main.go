@@ -100,6 +100,9 @@ func (w worker) once(parent context.Context, slack string) error {
 	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+w.token)
 	j, err := w.poll(ctx)
+	if err == nil {
+		markProgress()
+	}
 	if err != nil || j.ID == "" {
 		return err
 	}
@@ -157,7 +160,30 @@ func connect(address, token string) (worker, error) {
 	return worker{}, errors.New("expected https or grpcs URL")
 }
 
+func markProgress() {
+	if path := os.Getenv("BATUTA_HEALTH_FILE"); path != "" {
+		if err := os.WriteFile(path, []byte("ok"), 0600); err != nil {
+			log.Print("Cannot update worker progress")
+		}
+	}
+}
+
+func healthy() bool {
+	info, err := os.Stat(os.Getenv("BATUTA_HEALTH_FILE"))
+	if err != nil || !info.Mode().IsRegular() || info.Size() != 2 {
+		return false
+	}
+	age := time.Since(info.ModTime())
+	return age >= 0 && age < 120*time.Second
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		if !healthy() {
+			os.Exit(1)
+		}
+		return
+	}
 	w, err := connect(strings.TrimSuffix(os.Getenv("BATUTA_URL"), "/"), os.Getenv("BATUTA_EXTENSION_TOKEN"))
 	if err != nil {
 		log.Fatal(err)

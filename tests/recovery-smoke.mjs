@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -35,6 +36,7 @@ try {
   activeRuns.push(run.id);
   credential = await request("POST", "/api/worker-credentials", { name, grants: [{ queue: name, domain }], expiresInDays: 1 }, 201);
   const page = await browser.newPage({ viewport: { width: 1320, height: 900 } });
+  await startCoverage(page, import.meta.url);
   if (process.env.BATUTA_SMOKE_QUEUE_PAUSE === "true") {
     let visible = false;
     for (let attempt = 0; attempt < 25 && !visible; attempt++) {
@@ -105,7 +107,7 @@ try {
     (paused === false && process.env.BATUTA_SMOKE_QUEUE_PAUSE === "true" ? ", com pausa e retomada" : "") +
     (idempotencyKey ? " e replay idempotente" : ""));
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
   if (process.env.BATUTA_SMOKE_ARCHIVE === "true") {
     const cleanup = [];
     if (paused) cleanup.push(() => request("PUT", "/api/queues/" + name + "/pause?domain=" + domain, { paused: false }, 200));

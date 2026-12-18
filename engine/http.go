@@ -58,9 +58,12 @@ type apiError struct {
 func (e apiError) Error() string               { return e.message }
 func problem(status int, message string) error { return apiError{status, message} }
 
-func (a *api) router() http.Handler {
+func (a *api) router() http.Handler { return a.routerWithReporter(nil) }
+
+func (a *api) routerWithReporter(report errorReporter) http.Handler {
 	mux := http.NewServeMux()
 	metrics := newRequestMetrics(a.store)
+	metrics.report = report
 	mux.HandleFunc("GET /metrics", a.serveMetrics(metrics.scrape))
 	mux.HandleFunc("GET /api/metrics", a.serveMetrics(metrics.scrape))
 	mux.HandleFunc("GET /api/auth/config", a.authConfig)

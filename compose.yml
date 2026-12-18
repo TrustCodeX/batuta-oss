@@ -18,6 +18,8 @@ services:
       start_period: 20s
       retries: 3
     environment:
+      SENTRY_DSN: ${BATUTA_ENGINE_SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${BATUTA_SENTRY_ENVIRONMENT:-}
       BATUTA_DISABLE_SHARED_WORKER_TOKEN: ${BATUTA_DISABLE_SHARED_WORKER_TOKEN:-}
       BATUTA_SETTINGS_KEY: ${BATUTA_SETTINGS_KEY:-}
       BATUTA_ADMIN_TOKEN: ${BATUTA_ADMIN_TOKEN:?configure BATUTA_ADMIN_TOKEN}
@@ -90,6 +92,9 @@ services:
     restart: unless-stopped
     cpus: 0.5
     mem_limit: 128m
+    environment:
+      SENTRY_DSN: ${BATUTA_CONSOLE_SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${BATUTA_SENTRY_ENVIRONMENT:-}
     read_only: true
     cap_drop: [ALL]
     tmpfs:

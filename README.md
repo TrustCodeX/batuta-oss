@@ -1,6 +1,6 @@
 # Batuta
 
-[Extensões e configuração / Extensions and settings](docs/extensions.md)
+[Extensões e configuração / Extensions and settings](docs/extensions.md) · [Observabilidade / Observability](docs/observability.md)
 
 Motor de workflows e decisões de negócio. O motor é escrito em Go e o console web é empacotado em uma imagem independente. O Batuta usa a API do Conductor como referência e tem código, armazenamento e releases próprios.
 

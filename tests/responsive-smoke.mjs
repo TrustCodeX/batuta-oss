@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -13,6 +14,7 @@ const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || "chromium",
 });
 const page = await browser.newPage({ hasTouch: true, viewport: { width: 360, height: 800 } });
+await startCoverage(page, import.meta.url);
 page.setDefaultTimeout(10000);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
@@ -204,5 +206,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("Responsive smoke passed on " + routes.length + " routes across six widths and both hinge orientations");
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
 }
