@@ -8,12 +8,16 @@ test -x "$out/candidate"
 mode=${2:-p8}
 case "$mode" in
   p8) ;;
-  p11|p12)
+  p11|p12|p13)
     status=0
     rates=(300 500 1000)
-    if [[ "$mode" == p12 ]]; then
+    if [[ "$mode" == p12 || "$mode" == p13 ]]; then
       export P12_AUDIT=true
       rates=(200 300 500 1000)
+    fi
+    if [[ "$mode" == p13 ]]; then
+      export P13_BATCHES=true
+      rates=(200 250 300 500 1000)
     fi
     for rate in "${rates[@]}"; do
       for loss in 0 1; do
@@ -64,6 +68,7 @@ BATUTA_ADMIN_TOKEN=$(openssl rand -hex 32)
 BATUTA_WORKER_TOKEN=$(openssl rand -hex 32)
 GOMEMLIMIT=340MiB
 BATUTA_ADDR=:8080
+BATUTA_WORKER_BATCHES=${P13_BATCHES:-false}
 BATUTA_BATCHED_AUDIT=${P12_AUDIT:-false}
 BATUTA_GRANULAR_RUNS=${P10_SUSTAINED:+true}
 VARS

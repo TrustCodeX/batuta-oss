@@ -271,3 +271,45 @@ A rota autenticada `/metrics?scope=transactions` dispensa consultas ao
 histórico. A fase `commit` de `batuta_revision_phase_seconds` mede commits
 bem-sucedidos vistos pelo cliente, incluindo rede e escalonamento. Seu tempo já
 está incluído em `finalize`.
+
+## Worker batches · Lotes de workers
+
+After upgrading all replicas, set `BATUTA_GRANULAR_RUNS=true` and
+`BATUTA_WORKER_BATCHES=true` to combine compatible requests per engine.
+Batching defaults to off and is independent of batched audit cleanup.
+A collector admits at most 20 requests over a 3 ms collection window.
+The total response time also includes database and connection waits.
+
+Nonblocking, single-task native polls share a claim only within the same
+queue, domain, notification mode and authorization. Each worker retains
+its own presence, assignment and lease. Polls with queue limits use the
+scheduler. Long polling, legacy polls and explicit multi-task requests
+keep their existing behavior.
+
+Native completion and failure requests for independent worker tasks can
+share a transaction. The engine locks canonical runs in key order and
+checks each attempt separately. Invalid leases return individual errors.
+Additional attempts on the same run, historical receipts and dependent
+runs follow the individual path. A storage failure aborts the whole
+transaction. Workers should retry the same result after an ambiguous
+response. Neither transport nor payload format changes.
+
+Após atualizar todas as réplicas, ative `BATUTA_GRANULAR_RUNS=true` e
+`BATUTA_WORKER_BATCHES=true` para agrupar requisições compatíveis em cada
+motor. Os lotes vêm desativados e independem da limpeza da auditoria.
+Cada grupo reúne até 20 pedidos em uma janela de 3 ms. O tempo de resposta
+também inclui a espera por conexão e banco de dados.
+
+Reservas nativas individuais sem espera compartilham uma transação se
+tiverem a mesma fila, domínio, modo de notificação e autorização. Cada
+worker mantém sua presença, atribuição e lease. Filas com limites usam
+o agendador. Consultas com espera, legadas e pedidos explícitos de várias
+tarefas mantêm o comportamento anterior.
+
+Conclusões e falhas nativas de tarefas independentes podem compartilhar
+uma transação. O motor trava as execuções na ordem das chaves e valida
+cada tentativa separadamente. Leases inválidas recebem erros individuais.
+Outras tentativas da mesma execução, recibos históricos e execuções com
+dependências seguem o caminho individual. Uma falha de armazenamento
+cancela toda a transação. Após uma resposta ambígua, o worker deve repetir
+o mesmo resultado. O transporte e o formato das mensagens são preservados.

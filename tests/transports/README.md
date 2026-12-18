@@ -290,3 +290,13 @@ are instantaneous observations. A wait count is a sampled session, not a
 duration. Checkpoint write time includes pacing. The two .commit files contain
 Prometheus commit histograms captured after drainage. Sum corresponding buckets
 before calculating quantile bounds. Only successful commits are included.
+
+### Worker batches
+
+Run `bash tests/transports/p8.sh "$out" p13` to enable worker batching
+and add 250 starts/s to the P12 matrix. With one fresh database per
+scenario, allow at least 150 minutes plus seeding and drainage. Compare
+successful settlement commits with handler calls, and check each database
+outcome independently. Queue commits can include empty polls. A run that
+skips scheduled arrivals fails the load criterion even if all sent IDs
+reconcile. Discard interrupted measurements with gaps in postgres.stats.

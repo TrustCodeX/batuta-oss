@@ -96,6 +96,7 @@ type queuePollDB interface {
 }
 
 type queuePollRequest struct {
+	workers               []string
 	queue, domain, worker string
 	count                 int
 	legacy                bool
@@ -146,9 +147,14 @@ func (p queuePollRequest) probe(ctx context.Context, db queuePollDB, now time.Ti
 func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, count int, legacy bool, watch *queueWatch) ([]*Claim, bool, error) {
 	// Leave connections available for workflow starts, results and the scheduler
 	// even when a large group of pollers wakes at once.
+	released := false
 	select {
 	case s.pg.pollSlots <- struct{}{}:
-		defer func() { <-s.pg.pollSlots }()
+		defer func() {
+			if !released {
+				<-s.pg.pollSlots
+			}
+		}()
 	case <-ctx.Done():
 		return nil, false, ctx.Err()
 	}
@@ -171,7 +177,15 @@ func (s *Store) pollPostgres(ctx context.Context, queue, domain, worker string, 
 		}
 		defer s.releaseQueueClaim(watch)
 	}
-	claims, fallback, err := p.claim(ctx, s.pg)
+	var claims []*Claim
+	var fallback bool
+	if s.pg.workerBatches && count == 1 && watch == nil && !legacy {
+		<-s.pg.pollSlots
+		released = true
+		claims, fallback, err = s.pg.groupPoll(ctx, p)
+	} else {
+		claims, fallback, err = p.claim(ctx, s.pg)
+	}
 	if err == nil && len(claims) > 0 {
 		s.notifyWatchers()
 	}
@@ -278,7 +292,11 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 					break
 				}
 				t.CredentialID = p.caller.ID
-				claims = append(claims, claimWorkerTask(candidate{run, t, step}, p.worker, p.legacy, now))
+				worker := p.worker
+				if len(p.workers) > 0 {
+					worker = p.workers[len(claims)]
+				}
+				claims = append(claims, claimWorkerTask(candidate{run, t, step}, worker, p.legacy, now))
 				runs[runID] = run
 				break
 			}
@@ -286,6 +304,9 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(runs) > 1 && len(p.workers) > 0 {
+		return claims, saveLockedRuns(ctx, tx, runs)
 	}
 	for id, run := range runs {
 		raw, err := json.Marshal(run)
@@ -297,4 +318,20 @@ func (p queuePollRequest) claimRuns(ctx context.Context, tx *sql.Tx, now time.Ti
 		}
 	}
 	return claims, nil
+}
+
+func saveLockedRuns(ctx context.Context, tx *sql.Tx, runs map[string]*Run) error {
+	data, err := json.Marshal(runs)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE batuta_record r SET payload=changes.value FROM jsonb_each($1::jsonb) changes WHERE r.bucket='runs' AND r.record_key=changes.key`, data)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && int(n) != len(runs) {
+		return errors.New("locked run disappeared")
+	}
+	return err
 }

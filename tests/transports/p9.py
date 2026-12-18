@@ -387,6 +387,8 @@ async def main():
             rates = (300, 500, 1000)
             if sustained and scenario in ("200-0", "200-1"):
                 rates = (200,)
+            if sustained and scenario in ("250-0", "250-1"):
+                rates = (250,)
             for rate in (1000,) if burst and not sustained else rates:
                 for failure in (False, True) if sustained else (True,):
                     if scenario and scenario != f"{rate}-{int(failure)}":

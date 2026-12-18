@@ -107,6 +107,9 @@ func activeState(state State) State {
 }
 
 type postgresStore struct {
+	workerBatches    bool
+	pollGroup        workerGroup[pollGroupKey, pollJob]
+	settleGroup      workerGroup[workerAuthorization, settleJob]
 	revisionMetrics  *revisionMetrics
 	db               *sql.DB
 	pollSlots        chan struct{}
@@ -136,6 +139,7 @@ func openPostgres(connection, importPath string) (*Store, error) {
 		pollSlots:        make(chan struct{}, postgresPoolSize/2),
 		independentSlots: make(chan struct{}, postgresPoolSize/4),
 	}
+	pg.workerBatches = pg.granular && os.Getenv("BATUTA_WORKER_BATCHES") == "true"
 	s := &Store{pg: pg, state: emptyState()}
 	if err = s.initializePostgres(importPath); err != nil {
 		db.Close()
