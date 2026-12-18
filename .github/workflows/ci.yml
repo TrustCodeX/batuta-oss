@@ -129,6 +129,7 @@ jobs:
     env:
       BATUTA_ADMIN_TOKEN: local-admin-token-with-32-bytes
       BATUTA_WORKER_TOKEN: local-worker-token-with-32-bytes
+      PLAYWRIGHT_CHANNEL: chromium
       BATUTA_PORT: "14925"
       BATUTA_URL: http://127.0.0.1:14925
       BATUTA_SMOKE_SCOPED: "true"
@@ -156,7 +157,7 @@ jobs:
       - name: Build and start Batuta
         run: |
           docker compose build --build-arg REGISTRY=mirror.gcr.io
-          docker compose up --no-build -d
+          docker compose up --no-build -d --wait --wait-timeout 60
           for _ in {1..30}; do
             if curl -fsS "$BATUTA_URL/api/health" > /dev/null; then exit 0; fi
             sleep 1
