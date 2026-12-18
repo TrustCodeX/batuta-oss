@@ -37,3 +37,12 @@ Check the run in the console or GET /api/runs/{id} using the admin token. Expect
 - The engine accepts up to 32 comma-separated routes like stock,orders@west. Subjects are batuta.work.stock and batuta.work.orders.west. Use exact filters, separate NATS accounts per environment, TLS, a dedicated scoped worker credential and separate publisher and consumer credentials (BATUTA_WORKER_NATS_CREDS and NATS_CREDS file paths). Restrict publishing to configured subjects and consumption to the assigned durable, including required reply and ACK permissions. Never grant provisioning rights to runtime clients.
 - Use a bounded stream with short retention. The demo uses one minute. A pending row may produce repeated hints, including stale ones. A hint carries only ready. It cannot authorize work. The worker calls the API once per hint with waitMs=0, ACKs on a claim or empty result and requests delayed redelivery on error. Logs, heartbeats and completion use HTTP. Make handlers idempotent.
 - To roll back, start ordinary HTTP workers, then remove all BATUTA_WORKER_NATS_* settings and restart each engine. Do not drop queue tables. Existing event integrations use separate settings.
+
+### Reconnecting workers
+
+The example uses `nats.CustomReconnectDelay(batuta.ReconnectDelay)` with unlimited
+reconnects. Configure multiple addresses in `NATS_URL` for failover. The Go SDK
+randomizes each poll retry independently, starting at 250–500 ms and doubling
+up to 2.5–5 seconds. A successful poll resets the interval. Cancellation stops
+the wait. The SDK keeps the three-attempt limit on terminal updates using
+the same lease and output. Handlers must still tolerate redelivery.

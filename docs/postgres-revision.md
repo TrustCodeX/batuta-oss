@@ -152,14 +152,164 @@ Nenhuma das duas séries conta workers únicos.
 Each engine can reuse all eight PostgreSQL connections for up to five idle
 minutes. The pool still opens them on demand. Budget up to eight connections
 per replica even after a burst. A fresh independent start inserts the run and
-optional idempotency key directly. The audit, revision and queue projection
+optional idempotency key directly. The audit, cache invalidation and queue projection
 remain in the same transaction. Replays keep the existing lookup and conflict
 checks. Workflows with admission policies still use the scheduler.
 
 Cada motor pode reutilizar suas oito conexões PostgreSQL por até cinco minutos
 de ociosidade. As conexões são abertas sob demanda. Reserve até oito por
 réplica mesmo após uma rajada. Um início independente novo grava a execução
-e a chave opcional de idempotência diretamente. A auditoria, a revisão e a
+e a chave opcional de idempotência diretamente. A auditoria, a invalidação do cache e a
 projeção da fila integram a mesma transação. Repetições preservam a consulta
 e a verificação de conflito. Workflows com políticas de admissão continuam
 usando o agendador.
+
+## Granular run invalidation · Invalidação granular de execuções
+
+Every upgraded PostgreSQL engine reads the global revision and 64 transactional
+run generations in one snapshot. A global change still reloads the projection.
+When only generations change, the engine replaces the active runs in those
+partitions and preserves the others. A completion can remove a run from the
+cache even when the reader missed intermediate claims. Queue watchers compare
+the old and new projections. No notification delivery or wall clock is required
+for correctness.
+
+Set `BATUTA_GRANULAR_RUNS=true` **only after every reader and writer has been
+upgraded**. The default continues publishing global revisions. During enablement,
+upgraded replicas can use either write mode. Before downgrading any engine,
+disable granular writes everywhere and drain in-flight requests. Older engines
+cannot detect changes to run generations.
+
+In granular mode the queue claim and independent native and Conductor settlement
+paths increment the affected partitions in the same transaction as the lease,
+queue projection and run. Batch claims lock partitions in order. Metrics report
+`mode="run_shard"`. These transactions take a mutually compatible ROW EXCLUSIVE
+table lock on batuta_run_epoch before touching a run. A full snapshot writer or
+retention operation uses SHARE on that table after taking the global writer
+lock. A prepared writer rechecks the generations before applying its callback.
+Independent starts publish a run generation. Their audit entries lock the
+audit size row before eviction and insertion, with a fresh snapshot after
+waiting. The counter remains serialized to enforce the 5,000 entry limit.
+The scheduler can advance up to 64 due independent roots per pass. It locks
+the canonical rows with SKIP LOCKED and rechecks eligibility. Due schedules,
+admissions, dependent transitions and fallback paths use the global revision.
+Upgrade every engine before enabling this behavior. Older schema installers
+can replace the audit function. Disable granular writes before a downgrade.
+
+Cada motor PostgreSQL atualizado lê a revisão global e 64 contadores de versão
+na mesma consulta. Uma mudança global recarrega a projeção. Quando mudam
+apenas os contadores, o motor substitui as execuções ativas das partições
+alteradas e mantém as demais. A conclusão pode retirar a execução do cache
+mesmo se o leitor não viu a reserva. Os observadores de fila comparam as duas
+projeções. A consistência independe da entrega de notificações e do relógio.
+
+Ative `BATUTA_GRANULAR_RUNS=true` **depois de atualizar todos os leitores e
+escritores**. Por padrão, as escritas continuam publicando a revisão global.
+Motores atualizados podem usar modos diferentes durante a ativação. Antes de
+voltar qualquer motor à versão anterior, desative a escrita granular em todos
+e aguarde o fim das requisições em curso. Motores antigos não leem os contadores.
+
+As reservas e as conclusões independentes nativas e do Conductor incrementam
+as partições afetadas na transação da tarefa, da fila e da execução. Lotes
+travam as partições em ordem. As métricas usam `mode="run_shard"`. Essas
+escritas usam ROW EXCLUSIVE na tabela batuta_run_epoch, compatível com outras
+escritas desse tipo. Operações de retenção e de estado completo usam SHARE
+nessa tabela depois da trava global. Escritas preparadas conferem os contadores
+novamente antes de aplicar a alteração. Inícios independentes incrementam
+a versão da partição da execução. A auditoria trava a linha do contador antes
+de descartar entradas antigas e inserir novas, com uma leitura atualizada após
+a espera. O contador continua serializado para garantir o limite de 5.000.
+O agendador pode avançar até 64 raízes independentes vencidas por ciclo.
+Ele trava as linhas com SKIP LOCKED e confere a elegibilidade novamente.
+Agendamentos vencidos, admissões e transições dependentes continuam usando
+a revisão global. Atualize todos os motores antes de ativar esse comportamento.
+Instaladores antigos podem substituir a função de auditoria. Desative as
+escritas granulares antes de voltar a uma versão anterior.
+
+## Batched audit retention · Retenção da auditoria em lotes
+
+Upgrade **all** engines before setting both `BATUTA_GRANULAR_RUNS=true` and
+`BATUTA_BATCHED_AUDIT=true`. The latter defaults to false. Independent starts
+insert their audit row in the same transaction as the run. They neither take
+the eviction lock nor modify the synchronous audit counter. The counter
+tracks only rows written by the synchronous path. Once batching has been
+enabled, synchronous eviction considers both kinds of rows.
+
+API and snapshot readers select the latest 5,000 entries by UTC timestamp and
+ID before applying filters. Each enabled replica attempts cleanup every second.
+A nonblocking advisory lock permits one cleaner at a time. Each transaction
+deletes up to 2,048 surplus entries. Physical storage can exceed 5,000 rows
+between passes or during overload. Check cleanup errors and physical counts.
+Keep a cleaner running until surplus rows have drained. For a rollback, keep
+the upgraded schema and binaries, disable batched writes after drainage and
+verify the physical count. Older installers replace the trigger and cannot
+maintain the mixed counter. Do not downgrade binaries against mixed data.
+
+The authenticated `/metrics?scope=transactions` endpoint skips history scans.
+The `commit` phase of `batuta_revision_phase_seconds` measures successful
+client-side commits, including network and scheduling time. It overlaps
+`finalize`. Do not add the two phases.
+
+Atualize **todos** os motores antes de ativar `BATUTA_GRANULAR_RUNS=true` e
+`BATUTA_BATCHED_AUDIT=true`. A segunda opção vem desativada. Inícios
+independentes gravam a auditoria na mesma transação da execução, sem disputar
+a trava de remoção ou atualizar o contador do caminho síncrono. O contador
+abrange apenas as linhas síncronas. Após a primeira ativação, a remoção
+síncrona considera os dois tipos de registro.
+
+A API e os snapshots selecionam as 5.000 entradas mais recentes por horário
+UTC e ID antes dos filtros. Cada réplica habilitada tenta limpar o excedente a
+cada segundo. Uma trava consultiva sem espera permite um limpador por vez.
+Cada transação exclui até 2.048 entradas excedentes. A quantidade física pode
+ultrapassar 5.000 entre ciclos ou sob sobrecarga. Monitore os erros de limpeza
+e a contagem física. Para reverter, mantenha os motores e o esquema atualizados,
+aguarde a drenagem do excedente, desative a escrita em lotes e confira a
+contagem física. Instaladores antigos substituem o gatilho e não mantêm o
+contador misto. Evite voltar a binários antigos com dados mistos.
+
+A rota autenticada `/metrics?scope=transactions` dispensa consultas ao
+histórico. A fase `commit` de `batuta_revision_phase_seconds` mede commits
+bem-sucedidos vistos pelo cliente, incluindo rede e escalonamento. Seu tempo já
+está incluído em `finalize`.
+
+## Worker batches · Lotes de workers
+
+After upgrading all replicas, set `BATUTA_GRANULAR_RUNS=true` and
+`BATUTA_WORKER_BATCHES=true` to combine compatible requests per engine.
+Batching defaults to off and is independent of batched audit cleanup.
+A collector admits at most 20 requests over a 3 ms collection window.
+The total response time also includes database and connection waits.
+
+Nonblocking, single-task native polls share a claim only within the same
+queue, domain, notification mode and authorization. Each worker retains
+its own presence, assignment and lease. Polls with queue limits use the
+scheduler. Long polling, legacy polls and explicit multi-task requests
+keep their existing behavior.
+
+Native completion and failure requests for independent worker tasks can
+share a transaction. The engine locks canonical runs in key order and
+checks each attempt separately. Invalid leases return individual errors.
+Additional attempts on the same run, historical receipts and dependent
+runs follow the individual path. A storage failure aborts the whole
+transaction. Workers should retry the same result after an ambiguous
+response. Neither transport nor payload format changes.
+
+Após atualizar todas as réplicas, ative `BATUTA_GRANULAR_RUNS=true` e
+`BATUTA_WORKER_BATCHES=true` para agrupar requisições compatíveis em cada
+motor. Os lotes vêm desativados e independem da limpeza da auditoria.
+Cada grupo reúne até 20 pedidos em uma janela de 3 ms. O tempo de resposta
+também inclui a espera por conexão e banco de dados.
+
+Reservas nativas individuais sem espera compartilham uma transação se
+tiverem a mesma fila, domínio, modo de notificação e autorização. Cada
+worker mantém sua presença, atribuição e lease. Filas com limites usam
+o agendador. Consultas com espera, legadas e pedidos explícitos de várias
+tarefas mantêm o comportamento anterior.
+
+Conclusões e falhas nativas de tarefas independentes podem compartilhar
+uma transação. O motor trava as execuções na ordem das chaves e valida
+cada tentativa separadamente. Leases inválidas recebem erros individuais.
+Outras tentativas da mesma execução, recibos históricos e execuções com
+dependências seguem o caminho individual. Uma falha de armazenamento
+cancela toda a transação. Após uma resposta ambígua, o worker deve repetir
+o mesmo resultado. O transporte e o formato das mensagens são preservados.

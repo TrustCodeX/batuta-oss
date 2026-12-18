@@ -104,8 +104,15 @@ func TestPostgresIndependentStartsShareDispatcherFence(t *testing.T) {
 	if err != nil || c.Status != "COMPLETED" || c.ID == r.ID {
 		t.Fatalf("compatible start %v %v", c, err)
 	}
+	wantEntries := maxAuditEntries
+	if s.pg.granular && s.pg.batchedAudit {
+		if err := s.compactAudit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		wantEntries -= 2
+	}
 	var entries, starts, total int
-	if err = db.QueryRow(`SELECT (SELECT entries FROM batuta_audit_size), count(*) FILTER (WHERE payload->>'action'='run.start'),count(*) FROM batuta_record WHERE bucket='audit'`).Scan(&entries, &starts, &total); err != nil || entries != maxAuditEntries || total != entries || starts != 2 {
+	if err = db.QueryRow(`SELECT (SELECT entries FROM batuta_audit_size), count(*) FILTER (WHERE payload->>'action'='run.start'),count(*) FROM batuta_record WHERE bucket='audit'`).Scan(&entries, &starts, &total); err != nil || entries != wantEntries || total != maxAuditEntries || starts != 2 {
 		t.Fatalf("audit count %d/%d starts=%d err=%v", entries, total, starts, err)
 	}
 }

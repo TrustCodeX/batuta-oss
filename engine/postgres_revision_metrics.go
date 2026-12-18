@@ -72,6 +72,9 @@ func (r *revisionTrace) lock(ctx context.Context, shared bool) (int64, error) {
 	var revision int64
 	r.requested = time.Now()
 	err := r.tx.QueryRowContext(ctx, statement).Scan(&revision, &r.pid)
+	if err == nil && !shared {
+		_, err = r.tx.ExecContext(ctx, "LOCK TABLE batuta_run_epoch IN SHARE MODE")
+	}
 	if err == nil {
 		r.acquired = time.Now()
 	}
@@ -133,6 +136,9 @@ func (r *revisionTrace) finish() {
 	prepare := r.requested.Sub(r.started)
 	observe("prepare", prepare)
 	observe("finalize", r.finalize)
+	if r.outcome == "committed" {
+		observe("commit", r.finalize)
+	}
 	var hold, work, persist, publish time.Duration
 	wait := r.finished.Add(-r.finalize).Sub(r.requested)
 	if !r.acquired.IsZero() {

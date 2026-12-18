@@ -134,3 +134,65 @@ func TestPostgresExecutionRestoresWorkerPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchedAuditConcurrentStartAndSweep(t *testing.T) {
+	t.Setenv("BATUTA_GRANULAR_RUNS", "true")
+	t.Setenv("BATUTA_BATCHED_AUDIT", "true")
+	db, dsn := notificationDB(t)
+	s, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	a := &api{s, testAdmin, testWorker}
+	call(t, a.router(), "PUT", "/api/workflows/simple/1", testAdmin, `{"steps":[{"id":"work","type":"WORKER","queue":"job"}]}`, 201)
+	if _, err = db.Exec(`INSERT INTO batuta_record(bucket,record_key,payload)
+ SELECT 'audit',lpad(i::text,6,'0'),jsonb_build_object('at','2001-01-01T00:00:00Z','id',lpad(i::text,6,'0')) FROM generate_series(1,$1::int) i`, maxAuditEntries+2100); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("SELECT pg_advisory_xact_lock(712093220),entries FROM batuta_audit_size FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	actor := principal{Role: "admin"}
+	first, status, err := a.startWorkflow(actor, "simple", 1, "same", startRequest{})
+	if err != nil || status != 201 {
+		t.Fatalf("start %d %v", status, err)
+	}
+	replay, status, err := a.startWorkflow(actor, "simple", 1, "same", startRequest{})
+	if err != nil || status != 200 || replay.ID != first.ID {
+		t.Fatalf("replay %d %v", status, err)
+	}
+	check := func(want int) {
+		t.Helper()
+		var n, starts int
+		if err := db.QueryRow(`SELECT count(*), count(*) FILTER(WHERE audit_batched AND payload->>'runId'=$1) FROM batuta_record WHERE bucket='audit'`, first.ID).Scan(&n, &starts); err != nil || n != want || starts != 1 {
+			t.Fatalf("physical=%d starts=%d want=%d err=%v", n, starts, want, err)
+		}
+		snapshot, err := s.postgresSnapshot()
+		if err != nil || len(snapshot.Audit) != maxAuditEntries || snapshot.Audit["002102"].ID != "" || snapshot.Audit["002103"].ID == "" {
+			t.Fatalf("invalid snapshot: %d %v", len(snapshot.Audit), err)
+		}
+		raw, err := s.readAudit(func(st *State) any { return len(st.Audit) })
+		if err != nil || string(raw) != "5000" {
+			t.Fatalf("visible=%s err=%v", raw, err)
+		}
+	}
+	if err = s.compactAudit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(maxAuditEntries + 2102)
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{maxAuditEntries + 54, maxAuditEntries, maxAuditEntries} {
+		if err = s.compactAudit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check(n)
+	}
+}

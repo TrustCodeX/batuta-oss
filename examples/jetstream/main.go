@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	batuta "github.com/TrustCodeX/batuta-oss/sdk/go"
 	"github.com/nats-io/nats.go"
@@ -27,7 +26,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	opts := []nats.Option{nats.MaxReconnects(-1)}
+	opts := []nats.Option{nats.MaxReconnects(-1), nats.CustomReconnectDelay(batuta.ReconnectDelay)}
 	if creds := os.Getenv("NATS_CREDS"); creds != "" {
 		opts = append(opts, nats.UserCredentials(creds))
 	}
@@ -61,7 +60,7 @@ func run(ctx context.Context) error {
 				if ack {
 					return msg.Ack()
 				}
-				return msg.NakWithDelay(time.Second)
+				return msg.NakWithDelay(batuta.ReconnectDelay(1))
 			}, nil
 		}
 	}

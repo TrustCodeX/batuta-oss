@@ -57,7 +57,7 @@ func (c *Client) RunWorker(ctx context.Context, config WorkerConfig, handler Han
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			delay := 250 * time.Millisecond
+			attempt := 1
 			for groupContext.Err() == nil {
 				claim, err := c.nextClaim(groupContext, config)
 				if err != nil {
@@ -74,13 +74,13 @@ func (c *Client) RunWorker(ctx context.Context, config WorkerConfig, handler Han
 						return
 					}
 					config.report(err)
-					if !sleep(groupContext, delay) {
+					if !sleep(groupContext, ReconnectDelay(attempt)) {
 						return
 					}
-					delay = min(5*time.Second, delay*2)
+					attempt = min(5, attempt+1)
 					continue
 				}
-				delay = 250 * time.Millisecond
+				attempt = 1
 				if claim == nil {
 					continue
 				}
@@ -159,7 +159,7 @@ func (c *Client) perform(ctx context.Context, claim Claim, config WorkerConfig, 
 		if attempt == 2 || (errors.As(err, &remote) && remote.Status < 500) {
 			return err
 		}
-		if !sleep(work, time.Duration(attempt+1)*200*time.Millisecond) {
+		if !sleep(work, jitter(200*time.Millisecond<<attempt)) {
 			return work.Err()
 		}
 	}
