@@ -5462,6 +5462,197 @@
         }
       }
     },
+    "/api/workflows/test-step": {
+      "post": {
+        "operationId": "testWorkflowStep",
+        "summary": "Testa uma etapa do rascunho com dados de entrada e saídas anteriores",
+        "tags": [
+          "Workflows"
+        ],
+        "description": "Somente administradores. O teste isolado não publica a definição. CONFIRM requer uma saída de exemplo ou despacho real explícito. Com dispatch, consulte a execução pelo runId devolvido.",
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "Obrigatória no despacho real. Reutilize a chave apenas para repetir a mesma solicitação."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "step"
+                ],
+                "properties": {
+                  "step": {
+                    "$ref": "#/components/schemas/Step"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  },
+                  "input": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "variables": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "loop": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "sources": {
+                    "type": "array",
+                    "maxItems": 2000,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "type",
+                        "status"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        },
+                        "input": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "output": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "outcome": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "COMPLETED",
+                            "SKIPPED"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "example": {
+                    "type": "object",
+                    "description": "Saída de exemplo. Incompatível com dispatch."
+                  },
+                  "dispatch": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Autoriza a ação real e exige Idempotency-Key."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resultado ou execução isolada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "status",
+                        "input",
+                        "output",
+                        "example"
+                      ],
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "COMPLETED",
+                            "FAILED",
+                            "SKIPPED",
+                            "TIMED_OUT",
+                            "CANCELED",
+                            "CONFIRM"
+                          ]
+                        },
+                        "input": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "output": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "example": {
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "queue": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "runId",
+                        "input"
+                      ],
+                      "properties": {
+                        "runId": {
+                          "type": "string"
+                        },
+                        "input": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos ou chave ausente"
+          },
+          "403": {
+            "description": "Acesso restrito"
+          },
+          "409": {
+            "description": "Conflito de idempotência"
+          }
+        }
+      }
+    },
     "/api/workflows/validate": {
       "post": {
         "operationId": "validateWorkflowDraft",

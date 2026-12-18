@@ -24,8 +24,7 @@ function valueInput(type, value, escape) {
       return '<label>Valor<select data-value><option value="true"' + (value ? " selected" : "") +
         '>Verdadeiro</option><option value="false"' + (!value ? " selected" : "") + '>Falso</option></select></label>';
     case "reference":
-      return '<label>Caminho da referência<input data-value list="builder-paths" placeholder="workflow.input.pedido" required value="' +
-        escape(value.match(reference)?.[1] || value) + '"></label>';
+      return referenceField(value.match(reference)?.[1] || value, escape);
     case "number":
       return '<label>Valor<input data-value type="number" step="any" required value="' + escape(value) + '"></label>';
     default:
@@ -33,11 +32,37 @@ function valueInput(type, value, escape) {
   }
 }
 
+function referenceLabel(path) {
+  return path.replace(/^workflow\.input(?=\.|$)/, "Entrada")
+    .replace(/^workflow\.variables(?=\.|$)/, "Variáveis").replace(/^tasks\./, "")
+    .replace(/\.output(?=\.|$)/, " › Saída").replaceAll(".", " › ");
+}
+
+export function referenceField(path, escape) {
+  const input = '<label>Caminho da referência<input data-value list="builder-paths" placeholder="workflow.input.pedido" required value="' +
+    escape(path) + '"></label>';
+  return path ? '<details class="mapped-path"><summary title="Editar caminho da referência">' +
+    escape(referenceLabel(path)) + '</summary>' + input + '</details>' : input;
+}
+
+export function appendMappedField(collection, key, expression, escape) {
+  const list = collection.querySelector(":scope > [data-parameter-rows]");
+  const named = collection.dataset.collection === "object";
+  const keys = new Set([...list.children].map(row => row.querySelector(":scope > label > [data-parameter-key]")?.value));
+  let name = key;
+  for (let n = 2; keys.has(name); n++) name = key + "-" + n;
+  list.insertAdjacentHTML("beforeend", parameter(name, expression, named, escape));
+  const field = list.lastElementChild.querySelector("input,select");
+  field.focus();
+  if (named) field.select();
+}
+
 export function valueFields(value, escape) {
   const type = kind(value);
   return '<div class="param-value"><label>Tipo do valor<select data-value-type>' +
     Object.entries(types).map(([key, label]) => '<option value="' + key + '"' + (key === type ? " selected" : "") + ">" + label + '</option>').join("") +
-    '</select></label><div data-value-body>' + valueInput(type, value, escape) + '</div></div>';
+    '</select></label><div data-value-body>' + valueInput(type, value, escape) +
+    '</div><button class="map-link" type="button" data-map-data>Vincular dado</button></div>';
 }
 
 function parameter(key, value, named, escape) {
@@ -51,7 +76,8 @@ function rows(value, escape) {
   const named = !Array.isArray(value);
   return '<div class="param-rows" data-parameter-rows>' +
     Object.entries(value).map(([key, item]) => parameter(key, item, named, escape)).join("") +
-    '</div><button class="button" type="button" data-parameter-add>' + (named ? "+ Parâmetro" : "+ Item") + '</button>';
+    '</div><button class="button" type="button" data-parameter-add>' + (named ? "+ Parâmetro" : "+ Item") +
+    '</button><button class="button map-add" type="button" data-map-data>Mapear dados</button>';
 }
 
 export function parameterFields(name, label, value, escape) {
@@ -92,6 +118,11 @@ export function readCollection(root) {
 }
 
 export function bindParameterFields(root, escape) {
+  root.addEventListener("input", ({ target }) => {
+    if (target.matches(".mapped-path [data-value]")) {
+      target.closest(".mapped-path").querySelector("summary").textContent = referenceLabel(target.value) || "Escolha um dado";
+    }
+  });
   root.addEventListener("change", ({ target }) => {
     if (!target.matches("[data-value-type]")) return;
     const type = target.value;

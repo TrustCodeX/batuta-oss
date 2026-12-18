@@ -33,6 +33,38 @@ const fields = name => page.getByRole("group", { name, exact: true });
 const step = page.locator("#builder-step");
 const viewport = flow.locator(".flow-scroll");
 
+const picker = page.locator(".node-picker");
+const search = picker.getByRole("combobox");
+async function choose(label) {
+  await picker.getByRole("option").filter({ hasText: label }).click();
+  await picker.waitFor({ state: "hidden" });
+}
+
+// dragTo sends an extra dragover before releasing. Move straight into the field
+// and release on the first event there, as happens with a fast mouse gesture.
+async function dropOnEntry(source, target) {
+  await target.scrollIntoViewIfNeeded();
+  const center = async locator => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const from = await center(source);
+  const to = await center(target);
+  const session = await page.context().newCDPSession(page);
+  const mouse = (type, point, buttons) => session.send("Input.dispatchMouseEvent", {
+    type, ...point, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1,
+  });
+  try {
+    await mouse("mouseMoved", from, 0);
+    await mouse("mousePressed", from, 1);
+    await mouse("mouseMoved", { ...from, x: from.x + 15 }, 1);
+    await mouse("mouseMoved", to, 1);
+    await mouse("mouseReleased", to, 0);
+  } finally {
+    await session.detach();
+  }
+}
+
 async function panBackground() {
   const position = () => viewport.evaluate(element => [element.scrollLeft, element.scrollTop]);
   const before = await position();
@@ -82,13 +114,14 @@ try {
   await field("Obrigatório").check();
 
   await flow.getByRole("button", { name: "Adicionar após iniciar", exact: true }).click();
+  await choose("Escolher um caminho");
   await field("ID da etapa").fill("decidir");
-  await field("Tipo").selectOption("SWITCH");
   await button("+ Caso").click();
   await field("Valor do caso").fill("aprovado");
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   const outputs = flow.getByRole("list", { name: "Saídas de decidir" });
   await outputs.getByRole("button", { name: "Adicionar etapa no ramo aprovado de decidir" }).click();
+  await choose("Definir dados");
   await field("ID da etapa").fill("saida-aprovada");
   const input = fields("Entrada da etapa");
   await input.getByRole("button", { name: "+ Parâmetro", exact: true }).click();
@@ -107,25 +140,26 @@ try {
   const inputSection = step.locator('[data-node-section="input"]');
   await inputSection.locator("summary").press("Space");
   assert.equal(await inputSection.getAttribute("open"), null);
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   await page.getByText("Confira os campos da etapa atual.", { exact: true }).waitFor();
   assert.notEqual(await inputSection.getAttribute("open"), null);
   assert.equal(await numberValue.evaluate(input => input === document.activeElement), true);
   await numberValue.fill("7");
   const advanced = step.locator('[data-node-section="advanced"]');
   await advanced.locator("summary").click();
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   assert.notEqual(await advanced.getAttribute("open"), null);
   await node("decidir").click();
   await button("+ Caso").click();
   await field("Valor do caso").last().fill("sem-etapa");
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   await outputs.getByRole("button", { name: "Adicionar etapa no ramo Padrão de decidir" }).click();
+  await choose("Definir dados");
   await field("ID da etapa").fill("saida-padrao");
   await node("decidir").click();
   await flow.getByRole("button", { name: "Inserir entre iniciar e decidir", exact: true }).click();
+  await choose("Pedir aprovação");
   await field("ID da etapa").fill("revisar");
-  await field("Tipo").selectOption("HUMAN");
   await node("decidir").click();
   assert.equal(await step.getByLabel("revisar", { exact: true }).isChecked(), true);
   assert.deepEqual(await outputs.locator("[data-flow-port]").evaluateAll(ports => ports.map(port => port.dataset.flowPort)), ["0", "1", "-1"]);
@@ -134,9 +168,11 @@ try {
   await outputs.getByRole("button", { name: "Adicionar etapa no ramo sem-etapa de decidir" }).waitFor();
   await flow.locator('[data-ref="saida-aprovada"]').scrollIntoViewIfNeeded();
   await flow.getByRole("button", { name: "Inserir entre decidir e saida-aprovada", exact: true }).click();
+  await choose("Definir dados");
   await field("ID da etapa").fill("verificar-aprovacao");
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
 
+  await page.getByText("Configuração do workflow", { exact: true }).click();
   await page.getByText("Saída e variáveis", { exact: true }).click();
   const output = fields("Saída da execução");
   await output.getByRole("button", { name: "+ Parâmetro", exact: true }).click();
@@ -299,7 +335,9 @@ try {
   await api("/api/webhooks/" + name + "-cancelado", "PUT", { event: "pagamento.cancelado", enabled: false });
   await page.goto(base + "/#/workflows/new");
   await field("Nome do workflow").fill(name + "-event");
-  await field("Tipo").selectOption("EVENT");
+  await button("Escolher primeira etapa").click();
+  await search.fill("webhook");
+  await choose("Aguardar evento");
   const event = page.getByRole("combobox", { name: "Evento aguardado" });
   await event.click();
   const suggestion = page.getByRole("option", { name: /pagamento.confirmado/ });
@@ -311,7 +349,7 @@ try {
   await event.press("Enter");
   assert.equal(await event.inputValue(), "pagamento.confirmado");
   await event.fill("evento.de.outro.sistema");
-  await button("Atualizar grafo").click();
+  await button("Aplicar alterações").click();
   assert.equal(await event.inputValue(), "evento.de.outro.sistema");
   await event.fill("confirmado");
   await suggestion.click();
@@ -319,6 +357,234 @@ try {
   await button("Publicar versão").click();
   await page.getByRole("heading", { name: name + "-event", exact: true }).waitFor();
   assert.equal((await api("/api/workflows/" + name + "-event/1")).steps[0].event, "pagamento.confirmado");
+
+// Canceling the choice must leave the expanded diagram, draft and focus intact.
+  await page.goto(base + "/#/workflows/new");
+  await field("Nome do workflow").fill(name + "-catalogo");
+  await button("Expandir diagrama").click();
+  const afterStart = button("Adicionar após iniciar");
+  await afterStart.click();
+  await search.waitFor();
+  assert(await search.evaluate(el => document.activeElement === el));
+  assert.equal(await picker.locator('[role=option]:not([data-node-key*="/"])').count(), 27);
+  await search.fill("aprovacao");
+  await picker.getByRole("option", { name: /Pedir aprovação/ }).waitFor();
+  await search.press("Escape");
+  assert(await expanded.isVisible());
+  assert(await afterStart.evaluate(el => document.activeElement === el));
+  assert.equal(await flow.locator("[data-ref]").count(), 1);
+  await button("Fechar modo expandido").click();
+  await afterStart.click();
+  await button("Esperas").click();
+  await search.fill("sem-resultado");
+  assert.equal(await picker.getByRole("option").count(), 0);
+  await button("Limpar filtros").click();
+  await search.fill("WAIT");
+  await search.press("ArrowDown");
+  assert.equal(await picker.locator('[aria-selected="true"]').getAttribute("data-node-key"), "WAIT_SIGNAL");
+  await search.press("ArrowUp");
+  await search.press("Enter");
+  assert.equal(await field("Duração").inputValue(), "30");
+  await field("Duração").fill("2");
+  await step.getByRole("combobox", { name: "Unidade de tempo" }).selectOption({ label: "Minutos" });
+  await button("Adicionar após aguardar-um-tempo").click();
+  await search.fill("http");
+  await search.press("Enter");
+  await button("Trocar tipo").click();
+  await choose("Aguardar um tempo");
+  assert.equal(await field("ID da etapa").inputValue(), "aguardar-um-tempo-2");
+  await field("ID da etapa").fill("enviar");
+  await button("Trocar tipo").click();
+  await choose("Chamar uma API");
+  assert.equal(await field("ID da etapa").inputValue(), "enviar");
+  await step.getByRole("combobox", { name: "Método" }).selectOption("POST");
+  await field("URL da requisição").fill("https://example.org/orders");
+  await button("Aplicar alterações").click();
+  await button("Trocar tipo").click();
+  await search.fill("JSON_JQ_TRANSFORM");
+  await picker.getByRole("option", { name: /Transformar JSON/ }).waitFor();
+  await button("Fechar seletor").click();
+  assert.equal(await field("URL da requisição").inputValue(), "https://example.org/orders");
+  await button("Publicar versão").click();
+  await page.getByRole("heading", { name: name + "-catalogo", exact: true }).waitFor();
+  const catalogSteps = (await api("/api/workflows/" + name + "-catalogo/1")).steps;
+  assert.deepEqual(catalogSteps.map(step => step.type), ["SET", "WAIT", "HTTP"]);
+  assert.equal(catalogSteps[1].seconds, 120);
+  assert.deepEqual(catalogSteps[2].after, [catalogSteps[1].id]);
+  assert.deepEqual(catalogSteps[2].input, { http_request: { method: "POST", uri: "https://example.org/orders" } });
+
+  // Editing a URL must not overwrite nested request data or unrelated inputs.
+  const httpName = name + "-http";
+  const httpPath = "/api/workflows/" + httpName;
+  const request = { method: "POST", uri: "https://example.org/orders",
+    headers: { "X-Origin": "store" }, body: { order: "${workflow.input.order}", items: [1, 2] } };
+  await api(httpPath + "/1", "PUT", { steps: [
+    { id: "salvar", type: "HTTP", input: { http_request: request, extra: "preservar" } },
+  ] }, 201);
+  await page.goto(base + "/#/workflows/edit/" + httpName + "/1");
+  const uri = "https://example.org/sales";
+  await field("URL da requisição").fill(uri);
+  await button("Publicar versão").click();
+  await page.waitForURL("**/#/workflows/" + httpName + "/2");
+  assert.deepEqual((await api(httpPath + "/2")).steps[0].input, { http_request: { ...request, uri }, extra: "preservar" });
+
+// Map a typed input through two steps, rename its source, then run the saved workflow.
+  const mapName = name + "-dados";
+  await page.goto(base + "/#/workflows/new");
+  await field("Nome do workflow").fill(mapName);
+  await page.getByText("Entradas do workflow", { exact: true }).click();
+  await button("+ Entrada").click();
+  await field("Nome do parâmetro").fill("total");
+  await page.locator("[data-input-type]").selectOption("number");
+  const mapDialog = page.getByRole("dialog", { name: "Mapear dados" });
+  const mapInput = step.locator('[data-parameters="input"]');
+  const openMap = async collection => {
+    await collection.locator(":scope > [data-map-data]").click();
+    await mapDialog.waitFor();
+    assert(await mapDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+  const selectField = async (heading, key) => {
+    const group = mapDialog.locator("details").filter({ has: page.getByText(heading, { exact: true }) });
+    if (await group.getAttribute("open") === null) await group.locator("summary").click();
+    await group.getByText(key, { exact: true }).click();
+  };
+  await openMap(mapInput);
+  await selectField("Entradas do workflow", "total");
+  await button("Adicionar após iniciar").click();
+  await choose("Definir dados");
+  await field("ID da etapa").fill("resumo");
+  await openMap(mapInput);
+  assert.equal(await mapDialog.getByText("Saída de resumo").count(), 0);
+  await mapDialog.getByLabel("Buscar dados").fill("iniciar total");
+  await selectField("Saída de iniciar", "total");
+  const link = mapInput.getByText("iniciar › Saída › total", { exact: true });
+  assert.ok(await link.isVisible());
+  assert.ok(await mapInput.getByLabel("Caminho da referência").isHidden());
+  await link.click();
+  assert.equal(await mapInput.getByLabel("Caminho da referência").inputValue(), "iniciar.output.total");
+  await link.click();
+  await mapInput.getByLabel("Chave", { exact: true }).fill("valor");
+  await mapInput.getByRole("button", { name: "Vincular dado" }).click();
+  await mapDialog.getByRole("button", { name: "Voltar" }).click();
+  await node("iniciar").click();
+  await field("ID da etapa").fill("origem");
+  await button("Aplicar alterações").click();
+  await page.getByText("Configuração do workflow", { exact: true }).click();
+  await page.getByText("Saída e variáveis", { exact: true }).click();
+  await openMap(fields("Saída da execução"));
+  await selectField("Saída de resumo", "valor");
+  await button("Publicar versão").click();
+  await page.waitForURL("**/#/workflows/" + mapName + "/1");
+  const mapped = await api("/api/workflows/" + mapName + "/1");
+  assert.equal(mapped.steps[1].input.valor, "${origem.output.total}");
+  const mappedRun = await api("/api/workflows/" + mapName + "/1/start", "POST", { input: { total: 42 } }, 201);
+  assert.equal(mappedRun.status, "COMPLETED");
+  assert.equal(mappedRun.output.valor, 42);
+
+  // Execute only the selected node, then drag live fields into a downstream node.
+  const singleName = name + "-single";
+  await page.goto(base + "/#/workflows/new");
+  await field("Nome do workflow").fill(singleName);
+  await button("Testar etapa").click();
+  const available = page.getByRole("region", { name: "Dados disponíveis" });
+  const results = page.getByRole("region", { name: "Resultado do teste" });
+  const inputGroup = step.locator('[data-parameters="input"]');
+  const testJSON = available.getByRole("textbox", { name: "Entrada de teste (JSON)" });
+  await available.getByText("Editar JSON", { exact: true }).click();
+  await testJSON.fill('{"pedido":{"itens":[{"valor":42,"ativo":false}]}}');
+  await button("Aplicar dados").click();
+  await button("Mapear pedido de Entradas do workflow").click();
+  const executeNode = async () => {
+    await button("Executar etapa").click();
+    await results.getByText("Concluída", { exact: true }).waitFor();
+  };
+  await executeNode();
+  assert.match(await results.innerText(), /42/);
+  await button("+ Próxima etapa").click();
+  await choose("Definir dados");
+  await field("ID da etapa").fill("resumo");
+  const sourceField = key => available.getByRole("button", { name: "Mapear pedido.itens[0]." + key + " de iniciar", exact: true });
+  await sourceField("valor").dragTo(inputGroup);
+  const keys = inputGroup.getByLabel("Chave", { exact: true });
+  await keys.fill("total");
+  await inputGroup.getByRole("button", { name: "+ Parâmetro" }).click();
+  await keys.last().fill("ativo");
+  const targetValue = inputGroup.getByLabel("Valor", { exact: true });
+  await dropOnEntry(sourceField("ativo"), targetValue);
+  assert.equal(await keys.count(), 2);
+  assert.equal(await inputGroup.locator("[data-value-type]").last().inputValue(), "reference");
+  await executeNode();
+  const readResult = async () => JSON.parse(await results.locator("pre").last().textContent());
+  assert.deepEqual(await readResult(), { total: 42, ativo: false });
+  await button("Abrir iniciar").click();
+  await available.getByText("Editar JSON", { exact: true }).click();
+  await testJSON.fill('{"pedido":{"itens":[{"valor":0,"ativo":true}]}}');
+  await executeNode();
+  await button("Abrir resumo").click();
+  await results.getByText("Sem resultado", { exact: true }).waitFor();
+  for (const width of [280, 360]) {
+    await page.setViewportSize({ width, height: 780 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert((await button("Trocar tipo").boundingBox()).height < 60);
+  }
+  await executeNode();
+  assert.deepEqual(await readResult(), { total: 0, ativo: true });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await button("Voltar ao diagrama").click();
+  await button("Publicar versão").click();
+  await page.waitForURL("**/#/workflows/" + singleName + "/1");
+  const single = await api("/api/workflows/" + singleName + "/1");
+  assert.equal(single.steps.length, 2);
+  assert.deepEqual(single.steps[1].input, { total: "${iniciar.output.pedido.itens[0].valor}", ativo: "${iniciar.output.pedido.itens[0].ativo}" });
+  assert(!JSON.stringify(single).includes('"valor":42'));
+
+  const replayed = await api("/api/workflows/" + singleName + "/1/start", "POST", {
+    input: { pedido: { itens: [{ valor: 37, ativo: true }] } },
+  }, 201);
+  assert.equal(replayed.status, "COMPLETED");
+  assert.deepEqual(replayed.tasks.resumo[0].input, { total: 37, ativo: true });
+
+  // A human task should only exist after explicit confirmation.
+  await page.goto(base + "/#/workflows/new");
+  await button("Escolher primeira etapa").click();
+  await choose("Pedir aprovação");
+  await field("ID da etapa").fill("revisar");
+  await button("Testar etapa").click();
+  await available.getByText("+ Novo campo").click();
+  await available.getByLabel("Nome do campo").fill("limite");
+  await available.getByLabel("Tipo do campo").selectOption("number");
+  await button("Adicionar campo").click();
+  await available.getByLabel("limite", { exact: true }).fill("85");
+  await button("Aplicar dados").click();
+  await button("Mapear limite de Entradas do workflow").click();
+  await button("Executar etapa").click();
+  const dispatch = results.getByRole("button", { name: "Executar ação real" });
+  const confirmation = page.getByRole("dialog", { name: "Executar esta ação de verdade?" });
+  await dispatch.click();
+  await confirmation.waitFor();
+  assert.equal(await confirmation.locator(":focus").innerText(), "Voltar");
+  await confirmation.getByRole("button", { name: "Voltar" }).click();
+  await results.getByText("Usar saída de exemplo").click();
+  await results.getByRole("textbox", { name: "Saída de exemplo (JSON)" }).fill('{"conferido":false}');
+  await button("Usar exemplo").click();
+  await results.getByText("Exemplo", { exact: true }).waitFor();
+  assert.deepEqual(await readResult(), { conferido: false });
+  assert.equal(await results.getByRole("link").count(), 0);
+  await button("Executar etapa").click();
+  await dispatch.click();
+  await confirmation.getByRole("button", { name: "Executar ação real" }).click();
+  const testRunLink = results.getByRole("link", { name: /Abrir execução de teste/ });
+  const testRun = await api("/api" + (await testRunLink.getAttribute("href")).slice(1));
+  assert.deepEqual(Object.keys(testRun.tasks), ["revisar"]);
+  assert.equal(testRun.tasks.revisar[0].input.limite, 85);
+  await api("/api/tasks/" + testRun.tasks.revisar[0].id + "/resolve", "POST", { output: { conferido: true } });
+  await results.getByText("Concluída", { exact: true }).waitFor();
+  assert.equal((await readResult()).conferido, true);
+  await button("+ Próxima etapa").click();
+  await choose("Definir dados");
+  await button("Mapear conferido de revisar").click();
+  await executeNode();
+  assert.deepEqual(await readResult(), { conferido: true });
 
   const loopName = name + "-loop";
   const loopPath = "/api/workflows/" + loopName;
@@ -339,7 +605,7 @@ try {
   await flow.getByText("Corpo do loop · 39 etapas", { exact: true }).click();
   await flow.getByRole("button", { name: "Editar avaliacao no loop ciclo", exact: true }).click();
   assert.equal(await field("ID da etapa").inputValue(), "avaliacao");
-  assert.equal(await field("Tipo").inputValue(), "AGENT");
+  await step.getByRole("heading", { name: "Consultar agente de IA" }).waitFor();
   await field("ID da etapa").fill("avaliar");
   await field("Fila do agente").fill("nova-fila");
   await node("interno").click();
@@ -354,6 +620,7 @@ try {
   await field("Condição para repetir").fill("true");
   await button("Editar corpo do loop").click();
   await button("+ Adicionar").click();
+  await choose("Definir dados");
   await field("ID da etapa").fill("nova-etapa");
   await button("Validar").click();
   await page.getByText("Definição válida.", { exact: true }).waitFor();
