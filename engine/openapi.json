@@ -11025,6 +11025,204 @@
         }
       }
     },
+    "/api/workflow-deletions": {
+      "get": {
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "operationId": "listWorkflowDeletions",
+        "summary": "Consultar exclusões em andamento, falhas e até 200 exportações recentes",
+        "responses": {
+          "200": {
+            "description": "Resultados por versão",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "DELETING",
+                              "FAILED",
+                              "COMPLETED"
+                            ]
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "archive": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "status",
+                          "id",
+                          "updatedAt"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "operationId": "enqueueWorkflowDeletions",
+        "summary": "Exportar e excluir versões arquivadas em segundo plano",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "version"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Acompanhe cada solicitação pelo ID com GET /api/workflow-deletions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "DELETING",
+                              "FAILED",
+                              "COMPLETED"
+                            ]
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "archive": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "status",
+                          "id",
+                          "updatedAt"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Seleção inválida"
+          },
+          "404": {
+            "description": "Versão inexistente"
+          },
+          "409": {
+            "description": "Versão ativa ou com dependências"
+          }
+        }
+      }
+    },
     "/api/runs/delete": {
       "post": {
         "summary": "Exportar e excluir até 100 execuções encerradas em uma operação",

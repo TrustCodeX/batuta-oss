@@ -99,7 +99,44 @@ try {
   await page.getByRole("dialog", { name: "Excluir versão" })
     .getByRole("button", { name: "Excluir versão", exact: true }).click();
   await page.waitForURL("**/#/workflows");
-  assert.equal((await request(path)).status, 404);
+  async function waitDeleted(p) {
+    for (let i = 0; i < 100; i++) {
+      if ((await request(p)).status === 404) return;
+      await delay(150);
+    }
+    assert.fail("Deletion did not finish for " + p);
+  }
+  await waitDeleted(path);
+  const batch = ["one", "two", "hidden"].map(suffix => name + "-delete-" + suffix);
+  for (const item of batch) {
+    const endpoint = "/api/workflows/" + item + "/1";
+    assert.equal((await request(endpoint, "PUT", { steps: [{ id: "work", type: "NOOP" }] })).status, 201);
+    assert.equal((await request(endpoint + "/archive", "POST")).status, 204);
+  }
+  await page.reload();
+  const filter = page.getByRole("searchbox", { name: "Filtrar workflows" });
+  await filter.fill(name + "-delete-");
+  await page.getByLabel("Selecionar arquivadas visíveis").check();
+  await filter.fill(name + "-delete-one");
+  await filter.fill(name + "-delete-");
+  assert.equal(await page.locator("[data-select-version]:checked").count(), 1);
+  await page.getByLabel("Selecionar " + batch[1] + " · v1", { exact: true }).check();
+  await page.getByRole("button", {name:"Excluir selecionadas"}).click();
+  const confirm = page.getByRole("dialog", {name:"Excluir versões arquivadas?"});
+  await confirm.waitFor();
+  assert.equal(await confirm.getByRole("listitem").count(), 2);
+  assert.equal(await confirm.getByText("Manter versões").evaluate(el => el === document.activeElement), true);
+  await confirm.getByRole("button", {name:"Excluir 2 versões"}).click();
+  await page.getByText("Excluindo", {exact:true}).first().waitFor();
+  await page.getByText("Excluindo", {exact:true}).first().waitFor({state:"hidden"});
+  for (const item of batch.slice(0, 2)) await waitDeleted("/api/workflows/" + item + "/1");
+  assert.equal((await request("/api/workflows/" + batch[2] + "/1")).status, 200);
+  assert.equal((await request(activePath)).status, 200);
+  await page.getByText("Exportações recentes", {exact:true}).click();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button",{name:"Baixar " + batch[0] + " · v1"}).click();
+  const result = JSON.parse(gunzipSync(await readFile(await (await downloaded).path())));
+  assert.equal(result.definition.name, batch[0]);
   console.log("Remoção no console, exportação gzip e reserva de versão verificadas.");
 } finally {
   try { await finishCoverage(); } finally { await browser.close(); }

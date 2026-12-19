@@ -183,6 +183,8 @@ func (a *api) routerWithReporter(report errorReporter) http.Handler {
 		{"GET /api/workflows/{name}/{version}", a.getDefinition},
 		{"GET /api/workflows/{name}/{version}/graph/mermaid", a.definitionMermaid},
 		{"DELETE /api/workflows/{name}/{version}", a.deleteDefinition},
+		{"POST /api/workflow-deletions", a.enqueueDefinitionDeletions},
+		{"GET /api/workflow-deletions", a.definitionDeletions},
 		{"POST /api/workflows/{name}/{version}/archive", a.archive},
 		{"POST /api/workflows/{name}/{version}/start", a.start},
 		{"POST /api/workflows/{name}/{version}/test", a.dryRun},

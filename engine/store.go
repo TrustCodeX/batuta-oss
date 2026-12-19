@@ -11,6 +11,7 @@ import (
 )
 
 type State struct {
+	DefinitionDeletions  map[string]definitionDeletion      `json:"definitionDeletions,omitempty"`
 	Extensions           map[string]installation            `json:"extensions,omitempty"`
 	Settings             map[string]runtimeSetting          `json:"settings,omitempty"`
 	DeletedDefinitions   map[string]map[int]bool            `json:"deletedDefinitions,omitempty"`
