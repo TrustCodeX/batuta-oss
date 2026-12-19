@@ -346,7 +346,9 @@ func (a *api) deleteDefinition(w http.ResponseWriter, r *http.Request) error {
 	}
 	name := r.PathValue("name")
 	var archive string
-	err = a.store.update(func(s *State) error {
+	// Schedules, triggers and the version registry are in the execution
+	// projection. Existing runs retain their own immutable definitions.
+	err = a.store.updateExecution(func(s *State) error {
 		definition, ok := s.Definitions[name][v]
 		if !ok {
 			return problem(404, "workflow não encontrado")

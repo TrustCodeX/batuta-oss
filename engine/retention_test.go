@@ -175,3 +175,50 @@ func TestArchivedDefinitionRemovalKeepsRunSnapshotAndReservesVersion(t *testing.
 	call(t, handler, "GET", "/api/runs/"+run.ID+"?view=definition", testAdmin, "", 200)
 	call(t, handler, "PUT", path, testAdmin, body, 409)
 }
+
+func TestPostgresDeleteDefinitionSkipsHistory(t *testing.T) {
+	db, dsn := notificationDB(t)
+	store, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	store.retentionDir = t.TempDir()
+	h := (&api{store, testAdmin, testWorker}).router()
+	path := "/api/workflows/obsolete/1"
+	body := `{"steps":[{"id":"start","type":"SET"}]}`
+	call(t, h, "PUT", path, testAdmin, body, 201)
+	var run Run
+	if err = json.Unmarshal(call(t, h, "POST", path+"/start", testAdmin, "{}", 201), &run); err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, "POST", path+"/archive", testAdmin, "", 204)
+	// A legacy terminal payload that cannot decode as a current Run makes
+	// any accidental full-history scan fail deterministically.
+	if _, err = db.Exec(`INSERT INTO batuta_record(bucket,record_key,payload) VALUES
+ ('runs','legacy','{"id":"legacy","status":"COMPLETED","input":42}')`); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("BATUTA_TEST_MILLION_HISTORY") == "true" {
+		sql, err := os.ReadFile("../tests/transports/p8.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := time.Now()
+	var result struct{ Archive string }
+	if err = json.Unmarshal(call(t, h, "DELETE", path, testAdmin, "", 200), &result); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("delete and export: %s", time.Since(started))
+	d := readDeletionExport(t, store.retentionDir, result.Archive).Definition
+	if d == nil || d.Name != "obsolete" || d.Version != 1 || !d.Archived {
+		t.Fatalf("bad export: %+v", d)
+	}
+	call(t, h, "GET", path, testAdmin, "", 404)
+	call(t, h, "GET", "/api/runs/"+run.ID+"?view=definition", testAdmin, "", 200)
+	call(t, h, "PUT", path, testAdmin, body, 409)
+}
