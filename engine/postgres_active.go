@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -241,6 +242,24 @@ func persistIndependent(ctx context.Context, tx *sql.Tx, scope string, current S
 }
 
 func (s *Store) startIndependent(name string, version int, key string, fn func(*State) error) (bool, error) {
+	if s.pg != nil && s.pg.startBatches && !strings.ContainsRune(key, 0) {
+		job := &startJob{key: key, apply: fn}
+		group := startGroupKey{name, version}
+		s.pg.startGroup.join(group, job, func(jobs []*startJob) {
+			if len(jobs) < 2 {
+				return
+			}
+			if err := s.commitStarts(group, jobs); err != nil {
+				for _, j := range jobs {
+					j.handled = true
+					j.err = err
+				}
+			}
+		})
+		if job.handled {
+			return true, job.err
+		}
+	}
 	return s.independentUpdate("start", func(ctx context.Context, tx *sql.Tx, state *State) (bool, error) {
 		if key != "" {
 			if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 911))", key); err != nil {

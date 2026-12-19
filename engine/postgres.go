@@ -109,6 +109,8 @@ func activeState(state State) State {
 type postgresStore struct {
 	workerBatches    bool
 	pollGroup        workerGroup[pollGroupKey, pollJob]
+	startGroup       workerGroup[startGroupKey, startJob]
+	startBatches     bool
 	settleGroup      workerGroup[workerAuthorization, settleJob]
 	revisionMetrics  *revisionMetrics
 	db               *sql.DB
@@ -140,6 +142,14 @@ func openPostgres(connection, importPath string) (*Store, error) {
 		independentSlots: make(chan struct{}, postgresPoolSize/4),
 	}
 	pg.workerBatches = pg.granular && os.Getenv("BATUTA_WORKER_BATCHES") == "true"
+	pg.startBatches = pg.granular && pg.batchedAudit && os.Getenv("BATUTA_START_BATCHES") == "true"
+	if pg.startBatches {
+		// Collect paced arrivals as well as bursts. Existing workers keep their
+		// original collection window when the start optimization is disabled.
+		pg.startGroup.delay = 12 * time.Millisecond
+		pg.pollGroup.delay = 8 * time.Millisecond
+		pg.settleGroup.delay = 8 * time.Millisecond
+	}
 	s := &Store{pg: pg, state: emptyState()}
 	if err = s.initializePostgres(importPath); err != nil {
 		db.Close()

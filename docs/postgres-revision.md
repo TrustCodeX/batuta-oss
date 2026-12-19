@@ -313,3 +313,37 @@ Outras tentativas da mesma execução, recibos históricos e execuções com
 dependências seguem o caminho individual. Uma falha de armazenamento
 cancela toda a transação. Após uma resposta ambígua, o worker deve repetir
 o mesmo resultado. O transporte e o formato das mensagens são preservados.
+
+## Independent start batches · Inícios em lote
+
+With PostgreSQL, set `BATUTA_START_BATCHES=true`, `BATUTA_GRANULAR_RUNS=true`
+and `BATUTA_BATCHED_AUDIT=true` on upgraded engines. The first switch defaults
+to off. Each replica collects up to 20 independent starts of the same workflow
+and requested version over 12 ms. With `BATUTA_WORKER_BATCHES=true`, claim and
+settlement windows become 8 ms. Ready notifications can have up to four
+acknowledgements in flight per route. These windows add latency at low traffic.
+Keep the default if individual response time matters more than throughput.
+
+Each request retains its input validation, identity and audit policy. The
+transaction locks idempotency keys in advisory ID order, checks for replays in
+a fresh snapshot, writes new runs, keys and audit records together, and advances
+the affected cache generations before commit. Duplicate keys, replays and
+unsupported workflows take the existing individual path. A commit error can
+have an unknown outcome. Retry with the original key and input. Set
+`BATUTA_START_BATCHES=false` to revert this optimization without schema changes.
+
+No PostgreSQL, habilite `BATUTA_START_BATCHES=true`, `BATUTA_GRANULAR_RUNS=true`
+e `BATUTA_BATCHED_AUDIT=true` nos motores atualizados. A primeira opção vem
+desligada. Cada réplica reúne até 20 inícios independentes do mesmo workflow
+e versão solicitada por até 12 ms. Com `BATUTA_WORKER_BATCHES=true`, as janelas
+de reserva e conclusão passam a 8 ms. Cada rota pode aguardar até quatro
+confirmações simultâneas de avisos. Em baixo volume, essas janelas acrescentam
+latência. Mantenha o padrão quando o tempo de resposta individual for prioritário.
+
+Cada pedido mantém a validação da entrada, a identidade e a política de
+auditoria. A transação bloqueia as chaves em ordem de identificador de trava,
+consulta novamente o banco após a espera, grava execuções, chaves e auditoria
+juntas e invalida o cache afetado antes do commit. Chaves repetidas, reenvios
+e fluxos incompatíveis seguem o caminho individual. Se o resultado do commit
+for incerto, repita com a mesma chave e entrada. Para desfazer a otimização,
+use `BATUTA_START_BATCHES=false`. A estrutura do banco permanece igual.
