@@ -1,6 +1,6 @@
 module github.com/TrustCodeX/batuta-oss/examples/jetstream
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/TrustCodeX/batuta-oss/sdk/go v0.0.0

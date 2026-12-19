@@ -1,6 +1,6 @@
 ARG REGISTRY=docker.io
 ARG BASE_REPOSITORY=library
-ARG NGINX_IMAGE=${REGISTRY}/${BASE_REPOSITORY}/nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+ARG NGINX_IMAGE=${REGISTRY}/${BASE_REPOSITORY}/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 FROM --platform=$BUILDPLATFORM ${REGISTRY}/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS telemetry
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -10,6 +10,7 @@ ARG BATUTA_VERSION=dev
 RUN ./node_modules/.bin/esbuild telemetry.mjs --bundle --minify --format=iife --outfile=telemetry.js --define:BATUTA_RELEASE="\"$BATUTA_VERSION\""
 
 FROM ${NGINX_IMAGE} AS runner-prod
+RUN apk add --no-cache --upgrade 'busybox>=1.37.0-r35' 'zlib>=1.4-r0'
 COPY --from=telemetry /src/telemetry.js /tmp/batuta-assets/telemetry.js
 COPY --chmod=755 40-error-config.sh /docker-entrypoint.d/40-error-config.sh
 ARG BATUTA_VERSION=dev
