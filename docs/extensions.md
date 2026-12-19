@@ -6,6 +6,10 @@ Uma extensão roda em processo ou container independente. O autor escolhe gRPC c
 
 An extension runs in a separate process or container. Authors choose binary Protobuf over gRPC or JSON over HTTP without a Go SDK requirement. Slack ships independently of the engine binary. The pilot registers WORKER and HUMAN actions with declarative text fields.
 
+Instale a extensão com uma credencial de worker do ambiente do workflow. O console cria workflows em desenvolvimento por padrão. Ao promover, escolha uma instalação de produção compatível. Consulte [Ambientes de workflow](workflow-environments.md#português).
+
+Install the extension with a worker credential issued for the workflow environment. The console defaults to development. Select a compatible production installation when promoting. See [Workflow environments](workflow-environments.md#english).
+
 ## Votação multicanal e e-work / Cross-channel voting and e-work
 
 ### Português

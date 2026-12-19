@@ -71,31 +71,33 @@ func (s *State) registerExtension(c workerAuthorization, m *rpc.ExtensionManifes
 }
 
 func (a *api) extensions(w http.ResponseWriter, r *http.Request) error {
-	if authenticatedPrincipal(r).Role != "admin" {
+	actor := authenticatedPrincipal(r)
+	if actor.Role != "admin" && actor.Role != "developer" {
 		return problem(403, "apenas administradores")
 	}
 	return a.showActive(w, func(s *State) any {
 		type entry struct {
 			installation
-			Credential string `json:"credential"`
-			Name       string `json:"name"`
-			Online     bool   `json:"online"`
+			Environment string `json:"environment"`
+			Credential  string `json:"credential"`
+			Name        string `json:"name"`
+			Online      bool   `json:"online"`
 		}
 		items := []entry{}
 		now := time.Now()
 		for id, v := range s.Extensions {
 			c, ok := s.WorkerCredentials[id]
-			if !ok || c.RevokedAt != nil || !now.Before(c.ExpiresAt) {
+			if !ok || actor.checkDevelopment(c.Environment) != nil || c.RevokedAt != nil || !now.Before(c.ExpiresAt) {
 				continue
 			}
-			items = append(items, entry{v, id, c.Name, now.Sub(v.Seen) < 90*time.Second})
+			items = append(items, entry{v, integrationEnvironment(c.Environment), id, c.Name, now.Sub(v.Seen) < 90*time.Second})
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 		return items
 	})
 }
 
-func (s *State) validateExtension(step Step) error {
+func (s *State) validateExtension(step Step, environment string) error {
 	b := step.Extension
 	if b.Channels != nil {
 		if step.Type != "HUMAN" || len(b.Channels) < 2 || b.ID != "" || b.Credential != "" || b.Version != "" || b.Action != "" || b.Workspace != "" || len(b.Approvers) > 0 {
@@ -109,6 +111,9 @@ func (s *State) validateExtension(step Step) error {
 	}
 	seen := map[string]bool{}
 	for _, ch := range b.targets() {
+		if integrationEnvironment(s.WorkerCredentials[ch.Credential].Environment) != integrationEnvironment(environment) {
+			return fmt.Errorf("selecione uma instalação do ambiente %s", integrationEnvironment(environment))
+		}
 		if err := s.validateChannel(step, ch); err != nil {
 			return err
 		}

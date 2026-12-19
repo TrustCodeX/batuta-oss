@@ -41,26 +41,33 @@ type kafkaPublisher struct {
 	topics  map[string]bool
 }
 
-func kafkaFromEnv() (*kafkaPublisher, *kafkaIngress, error) {
-	brokers := envList(os.Getenv("BATUTA_KAFKA_BROKERS"))
-	publish := envList(os.Getenv("BATUTA_KAFKA_TOPICS"))
-	subscribe := envList(os.Getenv("BATUTA_KAFKA_INGRESS_TOPICS"))
-	group := os.Getenv("BATUTA_KAFKA_INGRESS_GROUP")
-	namespace := setting("BATUTA_KAFKA_INGRESS_NAMESPACE", "default")
+func kafkaFromEnv(get func(string) string) (*kafkaPublisher, *kafkaIngress, error) {
+	brokers := envList(get("KAFKA_BROKERS"))
+	publish := envList(get("KAFKA_TOPICS"))
+	subscribe := envList(get("KAFKA_INGRESS_TOPICS"))
+	group := get("KAFKA_INGRESS_GROUP")
+	namespace := get("KAFKA_INGRESS_NAMESPACE")
+	if namespace == "" {
+		namespace = "default"
+	}
 	if len(brokers) == 0 && len(publish) == 0 && len(subscribe) == 0 && group == "" {
 		return nil, nil, nil
 	}
 	if len(brokers) == 0 || len(publish) == 0 && len(subscribe) == 0 || (len(subscribe) > 0) != (group != "") {
 		return nil, nil, errors.New("configure BATUTA_KAFKA_BROKERS, tópicos e, para ingresso, o grupo Kafka")
 	}
-	secure, err := strconv.ParseBool(setting("BATUTA_KAFKA_TLS", "true"))
+	tlsSetting := get("KAFKA_TLS")
+	if tlsSetting == "" {
+		tlsSetting = "true"
+	}
+	secure, err := strconv.ParseBool(tlsSetting)
 	if err != nil {
 		return nil, nil, errors.New("BATUTA_KAFKA_TLS precisa ser true ou false")
 	}
 	settings := kafkaSettings{
 		Brokers: brokers, Topics: publish, TLS: secure,
-		CAFile: os.Getenv("BATUTA_KAFKA_CA_FILE"), SASL: os.Getenv("BATUTA_KAFKA_SASL"),
-		Username: os.Getenv("BATUTA_KAFKA_USERNAME"), Password: os.Getenv("BATUTA_KAFKA_PASSWORD"),
+		CAFile: get("KAFKA_CA_FILE"), SASL: get("KAFKA_SASL"),
+		Username: get("KAFKA_USERNAME"), Password: get("KAFKA_PASSWORD"),
 	}
 	var ingress *kafkaIngress
 	if len(subscribe) > 0 {

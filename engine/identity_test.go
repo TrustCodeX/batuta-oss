@@ -71,6 +71,8 @@ func TestConsoleOIDCAuthorizationAndLogout(t *testing.T) {
 				"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(), "name": "Batuta User", "email": "person@example.test",
 				"email_verified": true, "groups": []string{"/batuta-admin"}}
 			switch entry.mode {
+			case "developer":
+				claims["groups"] = []string{"/batuta-developer", "/batuta-viewer"}
 			case "viewer":
 				claims["groups"] = []string{"/batuta-viewer"}
 			case "forbidden":
@@ -117,7 +119,7 @@ func TestConsoleOIDCAuthorizationAndLogout(t *testing.T) {
 	}
 	store.identity, err = configureConsoleOIDC(oidcSettings{
 		Issuer: issuer, PublicURL: "https://batuta.test", ClientID: clientID, ClientSecret: clientSecret,
-		FlowKey: strings.Repeat("ab", 32), AdminGroups: []string{"/batuta-admin"}, ViewerGroups: []string{"/batuta-viewer"},
+		FlowKey: strings.Repeat("ab", 32), AdminGroups: []string{"/batuta-admin"}, DeveloperGroups: []string{"/batuta-developer"}, ViewerGroups: []string{"/batuta-viewer"},
 		Lifetime: time.Hour,
 	})
 	if err != nil {
@@ -196,6 +198,12 @@ func TestConsoleOIDCAuthorizationAndLogout(t *testing.T) {
 
 	admin := issue("admin", "")
 	viewer := issue("viewer", "")
+	developer := issue("developer", "")
+	if user := parse[principal](t, do("GET", "/api/session", "", developer, 200).Body.Bytes()); user.Role != "developer" {
+		t.Fatal(user)
+	}
+	do("GET", "/api/extensions", "", developer, 200)
+	do("POST", "/api/workflows/oidc-test/1/promote", "https://batuta.test", developer, 403)
 	user := parse[principal](t, do("GET", "/api/session", "", admin, 200).Body.Bytes())
 	if user.Role != "admin" || user.Method != "oidc" || user.Subject != "user-immutable-id" {
 		t.Fatalf("session returned %+v", user)

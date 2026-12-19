@@ -184,6 +184,7 @@ func (a *api) routerWithReporter(report errorReporter) http.Handler {
 		{"GET /api/workflows/{name}/{version}/graph/mermaid", a.definitionMermaid},
 		{"DELETE /api/workflows/{name}/{version}", a.deleteDefinition},
 		{"POST /api/workflows/{name}/{version}/archive", a.archive},
+		{"POST /api/workflows/{name}/{version}/promote", a.promoteWorkflow},
 		{"POST /api/workflows/{name}/{version}/start", a.start},
 		{"POST /api/workflows/{name}/{version}/test", a.dryRun},
 		{"GET /api/runs", a.runs},
@@ -300,7 +301,7 @@ func (a *api) routerWithReporter(report errorReporter) http.Handler {
 					respond(w, http.StatusForbidden, Object{"error": "operação fora do escopo do cliente de decisões"})
 					return
 				}
-				if role.Role == "viewer" && !viewerCanRead(route.pattern) {
+				if role.Role == "viewer" && !viewerCanRead(route.pattern) || role.Role == "developer" && !developerRoute(route.pattern) {
 					respond(w, http.StatusForbidden, Object{"error": "operação exige acesso administrativo"})
 					return
 				}
@@ -434,6 +435,10 @@ func (a *api) putDefinition(w http.ResponseWriter, r *http.Request) error {
 		return problem(400, "nome e versão divergem da URL")
 	}
 	d.Name, d.Version, d.Archived = r.PathValue("name"), v, false
+	actor := authenticatedPrincipal(r)
+	if err := actor.checkDevelopment(d.Environment); err != nil {
+		return err
+	}
 	if err = validate(d); err != nil {
 		return problem(400, err.Error())
 	}
@@ -444,12 +449,18 @@ func (a *api) putDefinition(w http.ResponseWriter, r *http.Request) error {
 		if _, ok := s.Definitions[d.Name][d.Version]; ok || s.DeletedDefinitions[d.Name][d.Version] {
 			return problem(409, "versão já publicada. Crie outra versão")
 		}
-		if err := s.pinDefinition(&d); err != nil {
+		if err := s.preparePublication(&d); err != nil {
 			return problem(400, err.Error())
 		}
 		if projects, hasProject := r.URL.Query()["project"]; hasProject {
 			if len(projects) != 1 {
 				return problem(400, "informe apenas um projeto")
+			}
+			if actor.Role == "developer" && len(s.Definitions[d.Name]) > 0 && s.WorkflowProjects[d.Name] != projects[0] {
+				return problem(403, "apenas administradores podem mover um workflow entre projetos")
+			}
+			if s.productionVersion(d.Name) != 0 && s.WorkflowProjects[d.Name] != projects[0] {
+				return problem(409, "altere o projeto separadamente e confirme a versão de produção")
 			}
 			if err := s.assignProject(authenticatedPrincipal(r), d.Name, projects[0]); err != nil {
 				return err
@@ -475,6 +486,12 @@ func (a *api) archive(w http.ResponseWriter, r *http.Request) error {
 		d, ok := s.definition(r.PathValue("name"), v, true)
 		if !ok {
 			return problem(404, "workflow não encontrado")
+		}
+		if err := authenticatedPrincipal(r).checkDevelopment(d.Environment); err != nil {
+			return err
+		}
+		if d.Environment == production {
+			return protectedWorkflow()
 		}
 		if d.Archived {
 			return nil
@@ -527,6 +544,9 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 		idKey = fmt.Sprintf("%s/%d/%s", name, v, key)
 	}
 	apply := func(s *State, lookup startLookup) error {
+		if err := actor.checkDevelopment(s.Definitions[name][v].Environment); err != nil {
+			return err
+		}
 		if key != "" {
 			prior, found, err := lookup(idKey)
 			if err != nil {
@@ -562,14 +582,19 @@ func (a *api) startWorkflow(actor principal, name string, v int, key string, req
 		s.audit(actor, "run.start", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), run.ID)
 		return nil
 	}
-	if handled, err := a.store.startIndependent(name, v, idKey, func(s *State) error { return apply(s, s.lookupStart) }); handled || err != nil {
-		return run, status, err
+	// An independent key replay can load only the previous run. Developers
+	// must check the registered environment before even returning a replay.
+	if actor.Role != "developer" || idKey == "" {
+		if handled, err := a.store.startIndependent(name, v, idKey, func(s *State) error { return apply(s, s.lookupStart) }); handled || err != nil {
+			return run, status, err
+		}
 	}
 	err := a.store.updateStart(apply)
 	return run, status, err
 }
 
 type summary struct {
+	Environment    string    `json:"environment,omitempty"`
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
 	Version        int       `json:"version"`
@@ -581,7 +606,7 @@ type summary struct {
 }
 
 func summarizeRun(run *Run) summary {
-	return summary{ID: run.ID, Name: run.Definition.Name, Version: run.Definition.Version, Status: run.Status,
+	return summary{Environment: run.Definition.Environment, ID: run.ID, Name: run.Definition.Name, Version: run.Definition.Version, Status: run.Status,
 		Correlation: run.Correlation, Created: run.Created, Updated: run.Updated}
 }
 
@@ -682,7 +707,7 @@ func runResponse(r *http.Request, run *Run) any {
 	case "compact":
 		return compactRun(run, true)
 	}
-	if authenticatedPrincipal(r).Role == "viewer" {
+	if authenticatedPrincipal(r).Role != "admin" {
 		return runForConsole(run)
 	}
 	return run

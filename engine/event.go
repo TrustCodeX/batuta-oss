@@ -11,14 +11,15 @@ import (
 )
 
 type Webhook struct {
-	Name       string `json:"name"`
-	Event      string `json:"event"`
-	Enabled    bool   `json:"enabled"`
-	SecretHash string `json:"secretHash"`
+	Environment string `json:"environment,omitempty"`
+	Name        string `json:"name"`
+	Event       string `json:"event"`
+	Enabled     bool   `json:"enabled"`
+	SecretHash  string `json:"secretHash"`
 }
 
 func hookClientView(h Webhook) Object {
-	return Object{"name": h.Name, "event": h.Event, "enabled": h.Enabled, "path": "/api/hooks/" + h.Name}
+	return Object{"environment": integrationEnvironment(h.Environment), "name": h.Name, "event": h.Event, "enabled": h.Enabled, "path": "/api/hooks/" + h.Name}
 }
 
 func hookSecret(secret string) string {
@@ -27,14 +28,17 @@ func hookSecret(secret string) string {
 }
 
 func (s *State) publishEvent(event Event, now time.Time) (Event, bool, error) {
-	if !validEventName.MatchString(event.Name) || len(event.Correlation) > 200 {
+	if !validEnvironment(event.Environment) || !validEventName.MatchString(event.Name) || len(event.Correlation) > 200 {
 		return event, false, problem(400, "identificadores do evento inválidos")
+	}
+	if event.ID != "" && integrationEnvironment(event.Environment) != production {
+		event.ID = fingerprint([]string{event.Environment, event.ID})
 	}
 	if event.ID == "" {
 		event.ID = newID()
 	}
 	if previous, ok := s.Events[event.ID]; ok {
-		if previous.Name != event.Name || previous.Correlation != event.Correlation || fingerprint(previous.Payload) != fingerprint(event.Payload) {
+		if integrationEnvironment(previous.Environment) != integrationEnvironment(event.Environment) || previous.Name != event.Name || previous.Correlation != event.Correlation || fingerprint(previous.Payload) != fingerprint(event.Payload) {
 			return event, false, problem(409, "ID do evento já foi usado")
 		}
 		return previous, false, nil
@@ -55,7 +59,7 @@ func (s *State) publishEvent(event Event, now time.Time) (Event, bool, error) {
 			continue
 		}
 		d, ok := s.definition(trigger.Workflow, trigger.Version, false)
-		if !ok || origin != nil && !s.allowedChild(origin, d) {
+		if !ok || integrationEnvironment(d.Environment) != integrationEnvironment(event.Environment) || origin != nil && !s.allowedChild(origin, d) {
 			continue
 		}
 		run := s.start(d, event.Payload, event.Correlation, event.Origin, "", now)
@@ -88,7 +92,7 @@ func (s *State) publishTaskEvent(r *Run, t *Task, step Step, now time.Time) (Obj
 	if input, ok := t.Input["correlationId"].(string); ok {
 		correlation = input
 	}
-	sent, _, err := s.publishEvent(Event{ID: t.ID, Source: "workflow", Origin: r.ID, Name: name, Correlation: correlation, Payload: payload}, now)
+	sent, _, err := s.publishEvent(Event{Environment: r.Definition.Environment, ID: t.ID, Source: "workflow", Origin: r.ID, Name: name, Correlation: correlation, Payload: payload}, now)
 	if err != nil {
 		return nil, err
 	}
@@ -112,19 +116,24 @@ func (a *api) webhooks(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) putWebhook(w http.ResponseWriter, r *http.Request) error {
 	var input struct {
-		Event   string `json:"event"`
-		Enabled bool   `json:"enabled"`
+		Environment string `json:"environment,omitempty"`
+		Event       string `json:"event"`
+		Enabled     bool   `json:"enabled"`
 	}
 	if err := decode(w, r, &input); err != nil {
 		return err
 	}
 	name := r.PathValue("name")
-	if !validName.MatchString(name) || !validEventName.MatchString(input.Event) {
+	if !validEnvironment(input.Environment) || !validName.MatchString(name) || !validEventName.MatchString(input.Event) {
 		return problem(400, "nome ou evento do webhook inválido")
 	}
 	var response Object
 	if err := a.store.update(func(s *State) error {
 		value, exists := s.Webhooks[name]
+		if exists && integrationEnvironment(value.Environment) != integrationEnvironment(input.Environment) {
+			return problem(409, "crie outro webhook para este ambiente")
+		}
+		value.Environment = input.Environment
 		value.Name, value.Event, value.Enabled = name, input.Event, input.Enabled
 		secret := ""
 		if !exists {
@@ -221,7 +230,7 @@ func (a *api) externalHook(w http.ResponseWriter, r *http.Request) error {
 		}
 		now := time.Now().UTC()
 		var err error
-		event, created, err = s.publishEvent(Event{ID: eventID, Source: "webhook", Name: hook.Event, Correlation: r.Header.Get("X-Correlation-ID"), Payload: payload}, now)
+		event, created, err = s.publishEvent(Event{Environment: hook.Environment, ID: eventID, Source: "webhook", Name: hook.Event, Correlation: r.Header.Get("X-Correlation-ID"), Payload: payload}, now)
 		if err == nil && created {
 			s.tick(now)
 		}

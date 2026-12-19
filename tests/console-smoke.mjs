@@ -85,10 +85,10 @@ try {
   });
   await flow.getByRole("button", { name: "Ir para etapa ativa" }).click();
 
-  if (process.env.BATUTA_SMOKE_SCOPED === "true") {
+  {
     const issued = await fetch(credentialPath, { method: "POST", redirect: "error",
       headers: { ...authHeaders, "Content-Type": "application/json" },
-      body: JSON.stringify({ name, grants: [{ queue: name }], expiresInDays: 1 }),
+      body: JSON.stringify({ name, environment: "dev", grants: [{ queue: name }], expiresInDays: 1 }),
     });
     assert.equal(issued.status, 201);
     scoped = await issued.json();
@@ -107,7 +107,7 @@ try {
     env: {
       ...process.env,
       BATUTA_URL: base,
-      BATUTA_WORKER_TOKEN: scoped?.token || worker,
+      BATUTA_WORKER_TOKEN: scoped.token,
       BATUTA_QUEUE: name,
       BATUTA_WORKER_ID: "smoke-" + name,
     },

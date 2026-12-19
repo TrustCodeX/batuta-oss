@@ -104,7 +104,7 @@ func (s *State) finish(r *Run, status string, now time.Time) {
 	}
 	r.note(now, "Execução "+status)
 	if status == "FAILED" || status == "TIMED_OUT" {
-		if d, ok := s.definition(r.Definition.FailureWorkflow, 0, false); ok && s.allowedChild(r, d) {
+		if d, ok := s.definitionIn(r.Definition.FailureWorkflow, 0, r.Definition.Environment, false); ok && s.allowedChild(r, d) {
 			followup := s.start(d, Object{"workflowId": r.ID, "workflowType": r.Definition.Name, "failureStatus": status, "input": r.Input, "reason": r.Reason}, r.Correlation, r.ID, "", now)
 			r.note(now, "Workflow de falha "+followup.ID)
 		}
@@ -334,7 +334,7 @@ func (s *State) advanceTask(r *Run, t *Task, step Step, now time.Time) {
 				}
 				input, _ = input["input"].(Object)
 			}
-			d, ok := s.definition(workflow, version, false)
+			d, ok := s.definitionIn(workflow, version, r.Definition.Environment, false)
 			if !ok || !s.allowedChild(r, d) {
 				s.fail(r, t, step, "FAILED", "subworkflow indisponível ou recursivo", now)
 				return
@@ -418,6 +418,7 @@ type Claim struct {
 	RunID         string `json:"runId"`
 	workflowName  string
 	credentialRef string
+	environment   string
 }
 
 func (s *State) poll(queue, worker string, now time.Time) *Claim {
@@ -486,6 +487,8 @@ func (s *State) action(r *Run, action string, now time.Time) (*Run, error) {
 			break
 		}
 		retried := s.start(r.Definition, r.Input, r.Correlation, "", r.ID, now)
+		// A finished PostgreSQL run can come from history, outside s.Runs.
+		retried.Priority, retried.Domains = r.Priority, r.Domains
 		copyCompleted(retried, r, nil, now)
 		s.advance(retried, now)
 		return retried, nil

@@ -15,26 +15,32 @@ docker compose up -d --wait
 
 Abra <http://127.0.0.1:14914> e entre como `admin`, com a senha inicial
 `BATUTA_LOCAL_ADMIN_PASSWORD` que o instalador gravou no `.env`. Em
-**Configuração → Usuários locais**, o administrador cria contas de consulta ou
-administrativas, altera o papel, redefine senhas e desativa contas adicionais.
+**Configuração → Usuários locais**, o administrador cria contas de consulta,
+de desenvolvimento ou administrativas, altera o papel, redefine senhas e desativa contas adicionais.
 A conta inicial `admin` permanece ativa e administradora. A senha inicial é usada apenas para criar
 a conta. Depois de trocar a senha no console, você pode remover
 `BATUTA_LOCAL_ADMIN_PASSWORD` do `.env`. Guarde o token administrativo
 separadamente para automação ou recuperação. Para mudar a porta local, defina
 `BATUTA_PORT` no `.env`.
 
-Em **Novo workflow → Usar exemplo**, publique a definição e inicie uma execução com
-`{"pedido":"B42"}`. Em outro terminal, rode o worker de demonstração com Python 3:
+Em **Novo workflow → Usar exemplo**, publique a definição em **Desenvolvimento**
+e inicie uma execução com `{"pedido":"B42"}`. Em **Configuração → Credenciais de
+workers**, emita uma credencial de desenvolvimento para a fila `estoque` com
+domínio vazio. Em outro terminal, cole a credencial quando o comando `read`
+aguardar a entrada. Se mudou a porta, defina `BATUTA_PORT` nesse terminal.
 
 ```sh
-set -a
-. ./.env
-set +a
+read -r -s BATUTA_WORKER_TOKEN
+export BATUTA_WORKER_TOKEN
 BATUTA_URL=http://127.0.0.1:${BATUTA_PORT:-14914} python3 worker.py --once
 ```
 
 Quando a etapa **aprovar** estiver aguardando, abra o nó no console e registre sua
 decisão. O histórico da execução fica no volume Docker `data` do projeto `batuta`.
+
+O [guia de ambientes](workflow-environments.md) explica como configurar as
+integrações no `.env`, promover para produção e proteger workflows existentes.
+O token compartilhado atende produção e workflows sem classificação.
 
 Em um servidor remoto, use um túnel SSH para acessar o console localmente ou
 configure um proxy HTTPS em frente a ele. Ao usar HTTPS, configure

@@ -86,7 +86,7 @@ func (s *Store) searchPostgresRuns(ctx context.Context, q url.Values, includeDel
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT jsonb_build_object('id',record_key,'name',payload#>'{definition,name}',
-    'version', payload#>'{definition,version}', 'status', payload->'status',
+    'environment', payload#>'{definition,environment}', 'version', payload#>'{definition,version}', 'status', payload->'status',
     'correlationId', payload->'correlationId','createdAt',payload->'createdAt','updatedAt',payload->'updatedAt')
 `+filter+" ORDER BY run_created_at DESC, record_key LIMIT "+arg(limit)+" OFFSET "+arg(max(0, offset)), args...)
 	if err != nil {

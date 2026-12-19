@@ -21,6 +21,12 @@ func TestWorkflowClientScope(t *testing.T) {
 		call(t, h, "PUT", "/api/workflows/"+name+"/1", testAdmin,
 			`{"steps":[{"id":"wait","type":"WORKER","queue":"queue"}]}`, 201)
 	}
+	call(t, h, "PUT", "/api/workflows/watcher/2", testAdmin, `{"environment":"dev","steps":[{"id":"wait","type":"HUMAN"}]}`, 201)
+	dev := parse[Run](t, call(t, h, "POST", "/api/workflows/watcher/2/start", testAdmin, `{}`, 201))
+	call(t, h, "POST", "/api/workflow/watcher?version=2", token, `{}`, 404)
+	call(t, h, "GET", "/api/metadata/workflow/watcher?version=2", token, "", 404)
+	call(t, h, "GET", "/api/workflow/"+dev.ID, token, "", 404)
+	call(t, h, "DELETE", "/api/workflow/"+dev.ID, token, "", 404)
 	watcher := call(t, h, "POST", "/api/workflow/watcher", token, `{}`, 200)
 	id := string(watcher)
 	private := parse[Run](t, call(t, h, "POST", "/api/workflows/private/1/start", testAdmin, `{}`, 201)).ID
