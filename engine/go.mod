@@ -6,6 +6,7 @@ require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/diegoholiveira/jsonlogic/v3 v3.11.3
 	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
+	github.com/getsentry/sentry-go v0.50.1
 	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/itchyny/gojq v0.12.18
 	github.com/jackc/pgx/v5 v5.13.0

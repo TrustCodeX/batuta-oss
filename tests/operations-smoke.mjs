@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -10,6 +11,7 @@ const browser = await chromium.launch({
   headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+await startCoverage(page, import.meta.url);
 const failures = [];
 page.on("pageerror", error => failures.push(error.message));
 const name = "config-smoke-" + Date.now();
@@ -184,5 +186,5 @@ try {
   assert.deepEqual(failures, []);
   console.log("OK: editor visual, agendamento, webhook, credenciais, auditoria, API, schemas e fila de concorrência");
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
 }

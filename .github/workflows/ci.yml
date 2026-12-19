@@ -84,13 +84,17 @@ jobs:
         run: python3 .github/scripts/coverage_summary.py "$RUNNER_TEMP/engine.cover" engine "$RUNNER_TEMP/engine.json"
 
       - name: Upload the coverage summary
-        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: platform-coverage-engine
           path: ${{ runner.temp }}/engine.json
           retention-days: 7
           if-no-files-found: error
+
+      - name: Enforce engine coverage
+        run: |
+          python3 -B -m unittest discover -s .github/scripts
+          python3 .github/scripts/coverage_gate.py "$RUNNER_TEMP/engine.json"
 
       - name: Exercise JetStream outage, cross-replica leases and HTTP rollback
         run: |
@@ -125,6 +129,7 @@ jobs:
     env:
       BATUTA_ADMIN_TOKEN: local-admin-token-with-32-bytes
       BATUTA_WORKER_TOKEN: local-worker-token-with-32-bytes
+      PLAYWRIGHT_CHANNEL: chromium
       BATUTA_PORT: "14925"
       BATUTA_URL: http://127.0.0.1:14925
       BATUTA_SMOKE_SCOPED: "true"
@@ -145,13 +150,14 @@ jobs:
       - name: Install Playwright
         working-directory: tests
         run: |
-          npm install --no-save --no-package-lock playwright@1.65.1
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test errors.test.mjs
           ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Build and start Batuta
         run: |
           docker compose build --build-arg REGISTRY=mirror.gcr.io
-          docker compose up --no-build -d
+          docker compose up --no-build -d --wait --wait-timeout 60
           for _ in {1..30}; do
             if curl -fsS "$BATUTA_URL/api/health" > /dev/null; then exit 0; fi
             sleep 1
@@ -160,7 +166,10 @@ jobs:
           exit 1
 
       - name: Check workflows and administration in Chromium
+        env:
+          BATUTA_COVERAGE_DIR: ${{ runner.temp }}/console-v8
         run: |
+          mkdir "$BATUTA_COVERAGE_DIR"
           node tests/console-smoke.mjs
           node tests/operations-smoke.mjs
           node tests/visual-workflow-smoke.mjs
@@ -171,7 +180,28 @@ jobs:
           node tests/responsive-smoke.mjs
           node tests/retention-smoke.mjs
           node tests/scale-smoke.mjs
+          node tests/console-coverage.cjs "$BATUTA_COVERAGE_DIR" "$RUNNER_TEMP/console.json"
 
+      - name: Upload console coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: platform-coverage-console
+          path: ${{ runner.temp }}/console.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Enforce console coverage
+        run: python3 .github/scripts/coverage_gate.py "$RUNNER_TEMP/console.json"
+
+      - name: Verify opt-in browser reporting with intercepted traffic
+        run: |
+          set -euo pipefail
+          docker compose run --no-deps -d --name batuta-error-test -p 127.0.0.1:15926:8080 \
+            -e SENTRY_DSN=https://0123456789abcdef@o0.ingest.us.sentry.io/42 \
+            -e SENTRY_ENVIRONMENT=test console
+          trap 'docker rm -f batuta-error-test' EXIT
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:15926/healthz
+          BATUTA_ERROR_TEST_URL=http://127.0.0.1:15926 node tests/error-reporting-smoke.mjs
 
       - name: Check OIDC flow against disposable Keycloak
         run: |

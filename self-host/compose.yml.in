@@ -5,6 +5,8 @@ services:
     image: ${BATUTA_ENGINE_IMAGE:-__BATUTA_ENGINE_IMAGE__}
     restart: unless-stopped
     environment:
+      SENTRY_DSN: ${BATUTA_ENGINE_SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${BATUTA_SENTRY_ENVIRONMENT:-}
       BATUTA_SETTINGS_KEY: ${BATUTA_SETTINGS_KEY:-}
       BATUTA_ADMIN_TOKEN: ${BATUTA_ADMIN_TOKEN:?execute ./init.sh}
       BATUTA_WORKFLOW_CLIENT_TOKEN: ${BATUTA_WORKFLOW_CLIENT_TOKEN:-}
@@ -34,6 +36,9 @@ services:
       - no-new-privileges:true
 
   console:
+    environment:
+      SENTRY_DSN: ${BATUTA_CONSOLE_SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${BATUTA_SENTRY_ENVIRONMENT:-}
     image: ${BATUTA_CONSOLE_IMAGE:-__BATUTA_CONSOLE_IMAGE__}
     restart: unless-stopped
     ports:

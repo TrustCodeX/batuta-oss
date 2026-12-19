@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -21,6 +22,7 @@ const browser = await chromium.launch({
 let credential, second;
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 880 } });
+  await startCoverage(page, import.meta.url);
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));
@@ -103,7 +105,7 @@ try {
   assert.equal((await api("GET", "runs/" + run.id)).status, "COMPLETED");
   assert.deepEqual(errors, []);
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
   if (second) await api("POST", "worker-credentials/" + second.id + "/revoke");
   if (credential) await api("POST", "worker-credentials/" + credential.id + "/revoke");
 }

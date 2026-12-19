@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -44,6 +45,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage();
+  await startCoverage(page, import.meta.url);
   await page.goto(base + "/#/runs");
   await page.getByLabel("Token de acesso").fill(token);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
@@ -100,5 +102,5 @@ try {
   assert.equal((await request(path)).status, 404);
   console.log("Remoção no console, exportação gzip e reserva de versão verificadas.");
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
 }
