@@ -79,11 +79,12 @@ func dispatchHints(ctx context.Context, s *Store, routes []wakeRoute, publish wa
 				op, cancel := context.WithTimeout(ctx, 2*time.Second)
 				reservation := newID()
 				count, err := reserveBatch(op, s.pg.db, route, stats, reservation)
-				for i := 0; i < count && err == nil; i++ {
-					err = publish(op, route.subject)
-					if err == nil {
-						stats.published.Add(1)
+				if err == nil && count > 0 {
+					parallel := 1
+					if s.pg.startBatches {
+						parallel = 4
 					}
+					err = publishHints(op, route.subject, count, parallel, stats, publish)
 				}
 				cancel()
 				if ctx.Err() != nil {
@@ -113,4 +114,37 @@ func dispatchHints(ctx context.Context, s *Store, routes []wakeRoute, publish wa
 		})
 	}
 	wg.Wait()
+}
+
+// Ready messages carry no task identity or ordering. Pipeline a bounded
+// number of acknowledgements and join all senders before releasing a failed
+// reservation. A lease is still issued only by the PostgreSQL claim.
+func publishHints(ctx context.Context, subject string, count, parallel int, stats *notificationStats, publish wakePublisher) error {
+	send := func(ctx context.Context, n int) error {
+		for range n {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := publish(ctx, subject); err != nil {
+				return err
+			}
+			stats.published.Add(1)
+		}
+		return nil
+	}
+	if parallel <= 1 || count <= 1 {
+		return send(ctx, count)
+	}
+	op, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	for i := range min(count, parallel) {
+		wg.Go(func() {
+			if err := send(op, 1+(count-1-i)/parallel); err != nil {
+				cancel(err)
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(op)
 }

@@ -300,3 +300,25 @@ successful settlement commits with handler calls, and check each database
 outcome independently. Queue commits can include empty polls. A run that
 skips scheduled arrivals fails the load criterion even if all sent IDs
 reconcile. Discard interrupted measurements with gaps in postgres.stats.
+
+### Independent starts and endurance
+
+Build the engine and Go SDK worker pool as above. Use a dedicated ARM64 Docker
+host and a fresh output directory. Allow one hour plus seeding and drainage.
+
+```bash
+bash tests/transports/p8.sh "$out" p14
+bash tests/transports/p8.sh "$out" p15
+```
+
+P14 runs 500 starts/s for 900 seconds twice, first without failure, then
+with stream leader loss halfway through. P15 runs 250/s for 1,800 seconds
+with the same fault. Each trial seeds a fresh PostgreSQL with a million
+terminal runs. Both modes enable granular runs, audit, worker and start
+batches. Report unsent arrivals even when every accepted ID reconciles.
+A nonzero exit can indicate a missed load target. Inspect p9.log and final.txt.
+
+To check archived version deletion separately, set BATUTA_TEST_DATABASE_URL
+to an isolated PostgreSQL test database, then run
+`BATUTA_TEST_MILLION_HISTORY=true go -C engine test -timeout 10m -count=1 -v -run '^TestPostgresDeleteDefinitionSkipsHistory$'`.
+The test creates and drops a temporary schema.

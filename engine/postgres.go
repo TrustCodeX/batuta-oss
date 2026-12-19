@@ -109,6 +109,8 @@ func activeState(state State) State {
 type postgresStore struct {
 	workerBatches    bool
 	pollGroup        workerGroup[pollGroupKey, pollJob]
+	startGroup       workerGroup[startGroupKey, startJob]
+	startBatches     bool
 	settleGroup      workerGroup[workerAuthorization, settleJob]
 	revisionMetrics  *revisionMetrics
 	db               *sql.DB
@@ -140,6 +142,14 @@ func openPostgres(connection, importPath string) (*Store, error) {
 		independentSlots: make(chan struct{}, postgresPoolSize/4),
 	}
 	pg.workerBatches = pg.granular && os.Getenv("BATUTA_WORKER_BATCHES") == "true"
+	pg.startBatches = pg.granular && pg.batchedAudit && os.Getenv("BATUTA_START_BATCHES") == "true"
+	if pg.startBatches {
+		// Collect paced arrivals as well as bursts. Existing workers keep their
+		// original collection window when the start optimization is disabled.
+		pg.startGroup.delay = 12 * time.Millisecond
+		pg.pollGroup.delay = 8 * time.Millisecond
+		pg.settleGroup.delay = 8 * time.Millisecond
+	}
 	s := &Store{pg: pg, state: emptyState()}
 	if err = s.initializePostgres(importPath); err != nil {
 		db.Close()
@@ -310,10 +320,13 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 		return err
 	}
 	scope := "full"
+	registryOnly := aggregate == aggregateDefinitionRegistry
 	if aggregate == aggregateActiveState {
 		scope = "active"
 	} else if aggregate == aggregateExecutionState {
 		scope = "execution"
+	} else if registryOnly {
+		scope = "definition_registry"
 	}
 	trace := s.pg.revisionMetrics.trace(tx, caller, scope)
 	defer trace.finish()
@@ -321,7 +334,7 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 	activeOnly := aggregate != aggregateState
 	executionOnly := aggregate == aggregateExecutionState
 	cachedRevision := previousRevision
-	if !activeOnly || s.pg.executionOnly != executionOnly {
+	if registryOnly || !activeOnly || s.pg.executionOnly != executionOnly {
 		cachedRevision = -1
 	}
 	observed, before, next, err := s.preparePostgresChange(ctx, tx, aggregate, cachedRevision)
@@ -376,7 +389,11 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 				return err
 			}
 		}
-		if err = writeRecords(ctx, tx, before, after); err != nil {
+		persist := writeRecords
+		if registryOnly {
+			persist = writeRegistryDelta
+		}
+		if err = persist(ctx, tx, before, after); err != nil {
 			return err
 		}
 		trace.publishing()
@@ -389,6 +406,14 @@ func (s *Store) updatePostgresTransaction(caller string, timeout time.Duration, 
 		// A connection failure during commit can leave the outcome unknown.
 		s.pg.revision = -1
 		return err
+	}
+	if registryOnly {
+		// Never install a partial registry snapshot as the scheduler cache.
+		// Existing readers reload on the next revision check.
+		if revision != previousRevision {
+			s.notifyWatchers()
+		}
+		return nil
 	}
 	cached := activeState(next)
 	if revision != previousRevision || epochs != s.pg.epochs {

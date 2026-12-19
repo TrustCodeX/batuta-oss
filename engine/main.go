@@ -157,6 +157,8 @@ func main() {
 			}
 		}()
 	}
+	deletionDone := make(chan struct{})
+	go func() { defer close(deletionDone); store.runDefinitionDeletions(ctx) }()
 	retentionDone := make(chan struct{})
 	go func() { defer close(retentionDone); store.runRetention(ctx, keepHistory) }()
 	shutdownDone := make(chan struct{})
@@ -173,6 +175,7 @@ func main() {
 	}
 	cancel()
 	<-shutdownDone
+	<-deletionDone
 	<-retentionDone
 	<-notificationsDone
 	waitIntegrations()

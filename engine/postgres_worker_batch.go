@@ -16,6 +16,7 @@ const workerBatchDelay = 3 * time.Millisecond
 type workerGroup[K comparable, T any] struct {
 	mu      sync.Mutex
 	pending map[K]*workerBatch[T]
+	delay   time.Duration // optional override, set before serving requests
 }
 type workerBatch[T any] struct {
 	jobs       []*T
@@ -44,7 +45,11 @@ func (g *workerGroup[K, T]) join(key K, item *T, execute func([]*T)) {
 		return
 	}
 	defer close(b.done)
-	timer := time.NewTimer(workerBatchDelay)
+	delay := g.delay
+	if delay == 0 {
+		delay = workerBatchDelay
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-timer.C:

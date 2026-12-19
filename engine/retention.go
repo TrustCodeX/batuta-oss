@@ -339,6 +339,50 @@ func retentionDuration(raw string) (time.Duration, error) {
 	return time.Duration(days) * 24 * time.Hour, nil
 }
 
+func (s *State) checkDefinitionRemoval(name string, v int) error {
+	definition, ok := s.Definitions[name][v]
+	if !ok {
+		return problem(404, "workflow não encontrado")
+	}
+	if definition.Environment == production {
+		return protectedWorkflow()
+	}
+	if !definition.Archived {
+		return problem(409, "arquive a versão do workflow antes de excluir")
+	}
+	for _, schedule := range s.Schedules {
+		if schedule.Workflow == name && (schedule.Version == v || len(s.Definitions[name]) == 1) {
+			return problem(409, "remova ou reconfigure o agendamento "+schedule.Name)
+		}
+	}
+	for _, trigger := range s.Triggers {
+		if trigger.Workflow == name && (trigger.Version == v || len(s.Definitions[name]) == 1) {
+			return problem(409, "remova ou reconfigure o gatilho "+trigger.Name)
+		}
+	}
+	return nil
+}
+
+func (s *State) removeDefinition(name string, v int) {
+	delete(s.Definitions[name], v)
+	delete(s.Conductor[name], v)
+	if len(s.Definitions[name]) == 0 {
+		delete(s.Definitions, name)
+		delete(s.WorkflowProjects, name)
+		delete(s.WorkflowConcurrency, name)
+	}
+	if len(s.Conductor[name]) == 0 {
+		delete(s.Conductor, name)
+	}
+	if s.DeletedDefinitions == nil {
+		s.DeletedDefinitions = map[string]map[int]bool{}
+	}
+	if s.DeletedDefinitions[name] == nil {
+		s.DeletedDefinitions[name] = map[int]bool{}
+	}
+	s.DeletedDefinitions[name][v] = true
+}
+
 func (a *api) deleteDefinition(w http.ResponseWriter, r *http.Request) error {
 	v, err := version(r)
 	if err != nil {
@@ -346,27 +390,17 @@ func (a *api) deleteDefinition(w http.ResponseWriter, r *http.Request) error {
 	}
 	name := r.PathValue("name")
 	var archive string
-	err = a.store.update(func(s *State) error {
-		definition, ok := s.Definitions[name][v]
-		if !ok {
-			return problem(404, "workflow não encontrado")
+	// Schedules, triggers and the version registry are in the registry
+	// projection. Existing runs retain their own immutable definitions.
+	err = a.store.updateDefinitionRegistry(func(s *State) error {
+		if err := s.checkDefinitionRemoval(name, v); err != nil {
+			return err
 		}
-		if definition.Environment == production {
-			return protectedWorkflow()
+		key := definitionTarget{name, v}.key()
+		if s.DefinitionDeletions[key].Status == "DELETING" {
+			return problem(409, "exclusão em andamento")
 		}
-		if !definition.Archived {
-			return problem(409, "arquive a versão do workflow antes de excluir")
-		}
-		for _, schedule := range s.Schedules {
-			if schedule.Workflow == name && (schedule.Version == v || len(s.Definitions[name]) == 1) {
-				return problem(409, "remova ou reconfigure o agendamento "+schedule.Name)
-			}
-		}
-		for _, trigger := range s.Triggers {
-			if trigger.Workflow == name && (trigger.Version == v || len(s.Definitions[name]) == 1) {
-				return problem(409, "remova ou reconfigure o gatilho "+trigger.Name)
-			}
-		}
+		definition := s.Definitions[name][v]
 		if a.store.retentionDir == "" {
 			return problem(503, "diretório de exportação não configurado")
 		}
@@ -377,23 +411,8 @@ func (a *api) deleteDefinition(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		delete(s.Definitions[name], v)
-		delete(s.Conductor[name], v)
-		if len(s.Definitions[name]) == 0 {
-			delete(s.Definitions, name)
-			delete(s.WorkflowProjects, name)
-			delete(s.WorkflowConcurrency, name)
-		}
-		if len(s.Conductor[name]) == 0 {
-			delete(s.Conductor, name)
-		}
-		if s.DeletedDefinitions == nil {
-			s.DeletedDefinitions = map[string]map[int]bool{}
-		}
-		if s.DeletedDefinitions[name] == nil {
-			s.DeletedDefinitions[name] = map[int]bool{}
-		}
-		s.DeletedDefinitions[name][v] = true
+		s.removeDefinition(name, v)
+		delete(s.DefinitionDeletions, key)
 		s.audit(authenticatedPrincipal(r), "workflow.delete", "workflow", fmt.Sprintf("%s/%d", name, v), "")
 		return nil
 	})

@@ -8,7 +8,7 @@ const statuses = {
   RUNNING: "Em execução", COMPLETED: "Concluída", FAILED: "Falhou",
   TIMED_OUT: "Tempo esgotado", PAUSED: "Pausada", CANCELED: "Cancelada",
   WAITING: "Aguardando", QUEUED: "Na fila", SKIPPED: "Ignorada", PENDING: "Pendente",
-  ACTIVE: "Ativa", ARCHIVED: "Arquivada",
+  ACTIVE: "Ativa", ARCHIVED: "Arquivada", DELETING: "Excluindo",
 };
 const sections = {
   projects: ["Projetos", "▤"], workflows: ["Workflows", "◇"], runs: ["Execuções", "≋"], decisions: ["Decisões", "☑"],
@@ -128,6 +128,7 @@ function announce(message) {
 function clearSession() {
   token = "";
   session = null;
+  requestedDownloads.clear();
   sessionStorage.removeItem("batuta-token");
   if (dialog.open) dialog.close();
   route();
@@ -402,12 +403,48 @@ function editDefinition(existing, nextVersion) {
   });
 }
 
-function definitionTable(defs, fallback = empty("Nenhum workflow encontrado")) {
-  return table(["Nome", "Versão", "Ambiente", "Etapas", "Status"], defs.map(d => [
-    '<a href="' + definitionLink(d) + '">' + escape(d.name) + '</a>' +
+const requestedDownloads = new Set();
+const deletionPath = "/api/workflow-deletions";
+const versionKey = d => d.name + "/" + d.version;
+const versionLabel = d => d.name + " · v" + d.version;
+async function deletionJobs() {
+  if (!isAdmin()) return [];
+  return (await api(deletionPath, "GET", undefined, { cache: "no-store" })).items;
+}
+
+function queueDeletions(defs, after) {
+  const single = defs.length === 1;
+  let jobs;
+  confirmation({
+    title: single ? "Excluir versão arquivada?" : "Excluir versões arquivadas?",
+    target: single ? versionLabel(defs[0]) : defs.length + " versões selecionadas",
+    description: "O motor vai exportar cada versão antes de excluí-la em segundo plano. Os números continuarão reservados e as execuções manterão suas definições.",
+    fields: single ? '<label class="check"><input type="checkbox" name="download"> Baixar exportação ao concluir</label>' :
+      '<ul class="deletion-targets">' + defs.map(d => '<li>' + escape(versionLabel(d)) + '</li>').join("") + '</ul>',
+    dismiss: single ? "Manter versão" : "Manter versões",
+    confirm: single ? "Excluir versão" : "Excluir " + defs.length + " versões", danger: true,
+  }, async data => {
+    const result = await api(deletionPath, "POST", { items: defs.map(({ name, version }) => ({ name, version })) });
+    jobs = result.items;
+    if (data.has("download")) requestedDownloads.add(jobs[0].id);
+  }, async () => {
+    announce("Exclusão em andamento. Você pode sair desta página.");
+    await after(jobs);
+  });
+}
+
+function definitionTable(defs, fallback = empty("Nenhum workflow encontrado"), selection) {
+  return table(["Nome", "Versão", "Ambiente", "Etapas", "Status"], defs.map(d => {
+    const job = selection?.jobs.get(versionKey(d));
+    const pending = job?.status === "DELETING";
+    const check = selection && d.environment !== "production" && d.archived && !pending ?
+      '<input type="checkbox" class="definition-check" data-select-version="' + escape(versionKey(d)) +
+      '" aria-label="Selecionar ' + escape(versionLabel(d)) + '"' + (selection.keys.has(versionKey(d)) ? " checked" : "") + '>' : "";
+    return [check + '<a href="' + definitionLink(d) + '">' + escape(d.name) + '</a>' +
       (d.description ? '<br><small>' + escape(d.description) + '</small>' : ""),
-    "v" + d.version, environmentBadge(d.environment, d.current), d.steps.length, badge(d.archived ? "ARCHIVED" : "ACTIVE"),
-  ]), fallback);
+      "v" + d.version, environmentBadge(d.environment, d.current), d.steps.length, badge(pending ? "DELETING" : d.archived ? "ARCHIVED" : "ACTIVE") +
+      (job?.error ? '<br><small class="form-error">' + escape(job.error) + '</small>' : "")];
+  }), fallback);
 }
 
 const workflowProject = (projects, name) => projects.find(project => project.workflows.includes(name));
@@ -449,8 +486,8 @@ async function projectsView(root, id) {
 }
 
 async function workflows(root) {
-  const [defs, overview, recent, projects] = await Promise.all([
-    api("/api/workflows"), api("/api/overview"), api("/api/runs?limit=5&includeInternal=false"), api("/api/projects"),
+  const [defs, overview, recent, projects, initialJobs] = await Promise.all([
+    api("/api/workflows"), api("/api/overview"), api("/api/runs?limit=5&includeInternal=false"), api("/api/projects"), deletionJobs(),
   ]);
   const lastDay = Object.entries(overview.last24h).filter(([, count]) => count > 0);
   const maxRun = Math.max(1, ...lastDay.map(([, count]) => count));
@@ -466,7 +503,9 @@ async function workflows(root) {
         '<div><span>' + escape(statuses[status] || status) + '</span><meter min="0" max="' + maxRun + '" value="' + count +
         '" aria-label="' + escape(statuses[status] || status) + '"></meter><strong>' + count + '</strong></div>').join("") + '</div>' :
       empty("Nenhuma execução iniciada nas últimas 24 horas")) +
-    panel("Definições", '<div id="definitions"></div>', '<div class="filters"><select id="environment-filter" aria-label="Filtrar por ambiente"><option value="all">Todos os ambientes</option>' +
+    panel("Definições", (isAdmin() ? '<div class="deletion-bar row" hidden><label class="check"><input type="checkbox" id="all-archived"> Selecionar arquivadas visíveis</label>' +
+      '<span id="selected-count" aria-live="polite"></span><button class="button danger" type="button" data-action="remove-versions" disabled>Excluir selecionadas</button></div>' +
+      '<div id="deletion-progress" role="status"></div><details class="deletion-files" hidden><summary>Exportações recentes</summary><div></div></details>' : "") + '<div id="definitions"></div>', '<div class="filters"><select id="environment-filter" aria-label="Filtrar por ambiente"><option value="all">Todos os ambientes</option>' +
       Object.entries(environmentNames).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join("") +
       '</select><input type="search" id="search" aria-label="Filtrar workflows" placeholder="Filtrar por nome"></div>') +
     panel("Execuções recentes", runTable(recent.items, "Nenhuma execução registrada"), '<a class="text-link" href="#/runs">Ver execuções</a>');
@@ -479,9 +518,29 @@ async function workflows(root) {
       production.add(d.name);
     }
   }
-  function renderDefinitions() {
-    const query = search.value;
-    const data = defs.filter(d => (filter.value === "all" || (d.environment || "") === filter.value) && (d.name + " " + (d.description || "")).toLowerCase().includes(query.toLowerCase()));
+  const selected = new Set();
+  const jobs = new Map();
+  const all = root.querySelector("#all-archived");
+  let visible = [];
+  function refreshSelection() {
+    if (!all) return;
+    const count = selected.size;
+    all.closest(".deletion-bar").hidden = !visible.length;
+    all.checked = count > 0 && count === Math.min(100, visible.length);
+    all.indeterminate = count > 0 && count < Math.min(100, visible.length);
+    root.querySelector("#selected-count").textContent = count + " de " + visible.length + " selecionadas" + (visible.length > 100 ? " · até 100 por vez" : "");
+    root.querySelector('[data-action="remove-versions"]').disabled = !count;
+    for (const box of root.querySelectorAll("[data-select-version]")) {
+      box.checked = selected.has(box.dataset.selectVersion);
+      box.disabled = !box.checked && count >= 100;
+    }
+  }
+  function renderDefinitions(query = search.value) {
+    const selection = all ? { keys: selected, jobs } : null;
+    const data = defs.filter(d => (filter.value === "all" || (d.environment || "") === filter.value) && jobs.get(versionKey(d))?.status !== "COMPLETED" && (d.name + " " + (d.description || "")).toLowerCase().includes(query.toLowerCase()));
+    visible = data.filter(d => d.environment !== "production" && d.archived && jobs.get(versionKey(d))?.status !== "DELETING");
+    const eligible = new Set(visible.map(versionKey));
+    for (const key of selected) if (!eligible.has(key)) selected.delete(key);
     const grouped = new Map([["", []], ...projects.map(project => [project.id, []])]);
     const byWorkflow = new Map(projects.flatMap(project => project.workflows.map(name => [name, project.id])));
     for (const d of data) grouped.get(byWorkflow.get(d.name) || "").push(d);
@@ -489,12 +548,71 @@ async function workflows(root) {
       '<a class="text-link" href="' + projectLink(project.id) + '">' + escape(project.name) + '</a>']), ["", "Sem projeto"]];
     root.querySelector("#definitions").innerHTML = !data.length ? empty("Nenhum workflow encontrado",
       defs.length ? "Experimente outro filtro." : "Publique sua primeira definição ou carregue o exemplo.") :
-      !projects.length ? definitionTable(data) : groups.filter(([id]) => grouped.get(id).length).map(([id, title]) =>
-        '<section class="definition-group"><h3>' + title + '</h3>' + definitionTable(grouped.get(id)) + '</section>').join("");
+      !projects.length ? definitionTable(data, undefined, selection) : groups.filter(([id]) => grouped.get(id).length).map(([id, title]) =>
+        '<section class="definition-group"><h3>' + title + '</h3>' + definitionTable(grouped.get(id), undefined, selection) + '</section>').join("");
+    refreshSelection();
   }
-  renderDefinitions();
-  search.addEventListener("input", renderDefinitions);
-  filter.addEventListener("change", renderDefinitions);
+  let poll, generation = 0;
+  function updateJobs(items) {
+    if (!root.isConnected) return;
+    clearTimeout(poll);
+    const current = ++generation;
+    const previous = [...jobs.values()].filter(j => j.status === "DELETING");
+    for (const job of items) jobs.set(versionKey(job), job);
+    const pending = [...jobs.values()].filter(j => j.status === "DELETING");
+    if (all) {
+      const progress = root.querySelector("#deletion-progress");
+      const finished = previous.filter(j => jobs.get(versionKey(j)).status === "COMPLETED");
+      const failed = previous.filter(j => jobs.get(versionKey(j)).status === "FAILED");
+      progress.textContent = pending.length ? "Excluindo " + pending.length + (pending.length === 1 ? " versão…" : " versões…") :
+        failed.length ? "Falhas na exclusão de versões arquivadas · " + failed.length + ". Confira os detalhes na lista." :
+        finished.length ? "Exclusão concluída. As exportações estão disponíveis abaixo." : "";
+      const files = [...jobs.values()].filter(j => j.status === "COMPLETED").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 200);
+      const details = root.querySelector(".deletion-files");
+      details.hidden = !files.length;
+      details.querySelector("div").innerHTML = files.map(j => '<button type="button" class="button" data-download-version="' +
+        escape(j.archive) + '">Baixar ' + escape(versionLabel(j)) + '</button>').join("");
+      for (const j of items) if (j.status !== "DELETING" && requestedDownloads.delete(j.id) && j.archive) {
+        downloadDeletionExport(j.archive).catch(error => announce(error.message));
+      }
+      if (pending.length) {
+        const check = async () => {
+          if (!root.isConnected || generation !== current) return;
+          try {
+            const next = await deletionJobs();
+            if (generation === current && pending.some(job => !next.some(j => j.id === job.id))) {
+              // A newer operation or receipt eviction may hide the final status.
+              if (root.isConnected) await route();
+            } else if (generation === current) updateJobs(next);
+          } catch {
+            progress.textContent = "Sem atualização do motor. Tentando novamente…";
+            if (root.isConnected && generation === current) poll = setTimeout(check, 4000);
+          }
+        };
+        poll = setTimeout(check, 1200);
+      }
+    }
+    renderDefinitions();
+  }
+  updateJobs(initialJobs);
+  filter.addEventListener("change", () => renderDefinitions());
+  search.addEventListener("input", () => renderDefinitions());
+  all?.addEventListener("change", () => {
+    selected.clear();
+    if (all.checked) for (const d of visible.slice(0, 100)) selected.add(versionKey(d));
+    refreshSelection();
+  });
+  root.querySelector("#definitions").addEventListener("change", e => {
+    const key = e.target.dataset.selectVersion;
+    if (key) {
+      if (e.target.checked) selected.add(key); else selected.delete(key);
+      refreshSelection();
+    }
+  });
+  root.querySelector(".deletion-files")?.addEventListener("click", e => {
+    if (e.target.dataset.downloadVersion) downloadDeletionExport(e.target.dataset.downloadVersion).catch(error => announce(error.message));
+  });
+  action(root, "remove-versions", () => queueDeletions(visible.filter(d => selected.has(versionKey(d))), updateJobs));
   action(root, "create", () => editDefinition());
   action(root, "import", importDefinition);
   action(root, "example", () => editDefinition(demo));
@@ -780,15 +898,17 @@ function graph(d, tasks = null, editor = null, runID = null, existing = null) {
 
 async function workflow(root, name, version) {
   const concurrencyPath = "/api/workflows/" + segment(name) + "/concurrency";
-  const [d, versionList, projects, concurrency] = await Promise.all([
+  const [d, versionList, projects, concurrency, jobs] = await Promise.all([
     api(workflowPath({ name, version })),
     api("/api/workflows/" + segment(name) + "/versions").catch(() => null), api("/api/projects"),
-    api(concurrencyPath).catch(() => null),
+    api(concurrencyPath).catch(() => null), deletionJobs(),
   ]);
   if (!root.isConnected) return;
   const versions = versionList?.items || [];
   const project = workflowProject(projects, name);
   const admin = isAdmin();
+  const deleting = v => jobs.some(j => j.name === name && j.version === Number(v) && j.status === "DELETING");
+  const pending = deleting(d.version);
   const production = versionList?.productionVersion || 0;
   const protectedVersion = d.environment === "production";
   const editable = admin || (canDevelop() && ["sandbox", "dev"].includes(d.environment));
@@ -798,10 +918,10 @@ async function workflow(root, name, version) {
     (versions.length > 1 ? button("Comparar versões", "compare") : "") + (canDevelop() ?
       '<a class="button" href="' + builderLink(d) + '">Editar no construtor</a>' +
       button("Nova versão JSON", "version") + writeButton("Alterar projeto", "change-project") + (editable ? button("Simular", "simulate") : "") +
-      (editable && !protectedVersion && (!d.archived || admin) ? '<div class="workflow-danger-actions">' +
+      (editable && !pending && !protectedVersion && (!d.archived || admin) ? '<div class="workflow-danger-actions">' +
         (d.archived ? button("Excluir versão", "delete-definition", "danger") : button("Arquivar", "archive", "danger")) + '</div>' : "") : "");
   root.innerHTML = '<header class="workflow-header"><h1>' + escape(d.name) + '</h1><p class="workflow-meta">Versão ' +
-    d.version + ' · ' + environmentBadge(d.environment, production === d.version) + ' · ' + badge(d.archived ? "ARCHIVED" : "ACTIVE") +
+    d.version + ' · ' + environmentBadge(d.environment, production === d.version) + ' · ' + badge(pending ? "DELETING" : d.archived ? "ARCHIVED" : "ACTIVE") +
     (project ? ' · <a class="text-link" href="' + projectLink(project.id) + '">' + escape(project.name) + '</a>' : ' · Sem projeto') +
     '</p>' + (d.description ? '<p class="workflow-description">' + escape(d.description) + '</p>' : "") +
     (protectedVersion ? '<p class="protection">Versão protegida contra alteração, arquivamento e exclusão.' +
@@ -822,7 +942,7 @@ async function workflow(root, name, version) {
     (versions.length > 1 ? panel("Versões", table(["Versão", "Ambiente", "Etapas", "Status"], versions.map(item => [
       item.version === d.version ? '<strong>v' + item.version + '</strong>' :
         '<a href="' + definitionLink({ name, version: item.version }) + '">v' + item.version + '</a>',
-      environmentBadge(item.environment, production === item.version), item.steps, badge(item.archived ? "ARCHIVED" : "ACTIVE"),
+      environmentBadge(item.environment, production === item.version), item.steps, badge(deleting(item.version) ? "DELETING" : item.archived ? "ARCHIVED" : "ACTIVE"),
     ]), empty("Nenhuma versão publicada"))) : "") +
     panel("Definição JSON", '<div class="panel-body">' + pre(d) + '</div>');
   const more = root.querySelector(".workflow-more");
@@ -872,10 +992,20 @@ async function workflow(root, name, version) {
     title: "Arquivar esta versão?", target, dismiss: "Manter ativa", confirm: "Arquivar versão", danger: true,
     description: "Esta versão ficará indisponível para novas execuções. As existentes manterão a definição publicada.",
   }, () => api(workflowPath(d, "/archive"), "POST"), route));
-  action(root, "delete-definition", () => confirmDeletion({
-    title: "Excluir versão arquivada?", target, dismiss: "Manter versão", confirm: "Excluir versão",
-    description: "A versão será exportada e removida. O número da versão continuará reservado e as execuções manterão a própria definição.",
-  }, workflowPath(d), "DELETE", undefined, () => { location.hash = "#/workflows"; }));
+  action(root, "delete-definition", () => queueDeletions([d], () => { location.hash = "#/workflows"; }));
+  if (pending) {
+    const check = async () => {
+      if (!root.isConnected) return;
+      try {
+        const item = (await deletionJobs()).find(j => j.name === name && j.version === d.version);
+        if (!root.isConnected) return;
+        if (!item || item.status === "COMPLETED") { location.hash = "#/workflows"; return; }
+        if (item.status === "FAILED") { announce(item.error); await route(); return; }
+      } catch { /* Keep the last confirmed state until the engine responds. */ }
+      setTimeout(check, 1500);
+    };
+    setTimeout(check, 1500);
+  }
   action(root, "start", () => {
     let result;
     modal("Iniciar execução", '<p>' + environmentBadge(d.environment) + ' · ' + escape(target) + '</p>' + startFields(), "Iniciar", async data => {
