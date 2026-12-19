@@ -720,3 +720,17 @@ body:has(.data-picker[open]) { overflow: hidden; }
 }
 .test-field:not(button) { cursor: text; }
 .test-results .test-field:not(button) { grid-template-columns: 1fr auto; padding-block: 7px; margin-block: 0; }
+
+.pill.DELETING { background: #fff1d6; color: #854508; }
+.deletion-bar, .deletion-files, #deletion-progress:not(:empty) { padding: .85rem 1rem; border-bottom: 1px solid var(--line); }
+.deletion-bar[hidden] { display: none; }
+.deletion-bar label.check { gap: .55rem; cursor: pointer; }
+.deletion-bar span { color: var(--dim); font-size: .9rem; }
+.deletion-bar .button { margin-inline-start: auto; }
+.deletion-bar input, input.definition-check { width: 1.1rem; min-height: 0; height: 1.1rem; accent-color: var(--accent); vertical-align: middle; cursor: pointer; }
+input.definition-check { margin: 0 .65rem 0 0; }
+.deletion-targets, .deletion-files div { max-height: 14rem; overflow: auto; overflow-wrap: anywhere; }
+.deletion-targets { margin: 0; padding-inline-start: 1.5rem; }
+.deletion-files summary { cursor: pointer; }
+.deletion-files div { display: flex; flex-wrap: wrap; gap: .6rem; padding-top: .7rem; }
+.deletion-files .button { max-width: 100%; white-space: normal; }
