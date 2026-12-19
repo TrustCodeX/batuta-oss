@@ -38,7 +38,7 @@ def main() -> None:
         "ref": os.environ.get("GITHUB_REF", ""),
         "lines": {"covered": covered, "total": total, "pct": pct},
         "branches": None,
-        "fail_under": None,
+        "fail_under": 71.95,
     }
     Path(output).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"{name}: {pct}% of statements covered ({covered}/{total})")

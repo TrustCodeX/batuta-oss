@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -10,6 +11,7 @@ const browser = await chromium.launch({
   headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+await startCoverage(page, import.meta.url);
 page.setDefaultTimeout(12000);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
@@ -670,5 +672,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("OK: editor, painel de tentativa ao vivo, paginação de 200 etapas e layout móvel");
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
 }

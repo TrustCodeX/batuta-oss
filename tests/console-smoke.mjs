@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ const browser = await chromium.launch({
   headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+await startCoverage(page, import.meta.url);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
 const name = "smoke-" + Date.now();
@@ -205,6 +207,6 @@ try {
       assert(statuses.includes(response.status), "cleanup returned HTTP " + response.status);
     } catch (error) { errors.push(error); }
   }
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
   if (errors.length) throw new AggregateError(errors, "failed to remove temporary fixtures");
 }

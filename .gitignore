@@ -3,3 +3,5 @@ data/
 engine/batuta
 .DS_Store
 node_modules/
+!console/package-lock.json
+!tests/package-lock.json

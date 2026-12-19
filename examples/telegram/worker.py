@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+import sys
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -23,6 +24,24 @@ MANIFEST = {
     ],
 }
 DECISIONS = {"A": "approved", "R": "rejected"}
+
+
+def mark_progress():
+    path = os.getenv("BATUTA_HEALTH_FILE")
+    if path:
+        try:
+            with open(path, "w") as progress:
+                progress.write("ok")
+        except OSError:
+            logging.warning("Cannot update worker progress")
+
+
+def healthy():
+    try:
+        info = os.stat(os.environ["BATUTA_HEALTH_FILE"])
+    except (OSError, KeyError):
+        return False
+    return info.st_size == 2 and 0 <= time.time() - info.st_mtime < 120
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -88,6 +107,7 @@ class Worker:
         if self.telegram("getWebhookInfo").get("url"):
             raise ValueError("use a dedicated bot without a webhook")
         self.exchange("register", manifest=MANIFEST)
+        mark_progress()
 
     def send(self, settings, chat, text, **extra):
         if settings.get("secrets", {}).get("TELEGRAM_BOT_TOKEN") != self.bot:
@@ -174,6 +194,7 @@ class Worker:
         while True:
             if time.monotonic() >= heartbeat:
                 self.exchange("register", manifest=MANIFEST)
+                mark_progress()
                 heartbeat = time.monotonic() + 30
             for operation in (self.updates, self.dispatch, self.notify):
                 try:
@@ -185,6 +206,8 @@ class Worker:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["healthcheck"]:
+        raise SystemExit(0 if healthy() else 1)
     try:
         Worker(os.environ["BATUTA_URL"], os.environ["BATUTA_EXTENSION_TOKEN"],
                os.environ["TELEGRAM_BOT_TOKEN"]).serve()

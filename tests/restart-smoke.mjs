@@ -1,3 +1,4 @@
+import { startCoverage, finishCoverage } from "./browser-coverage.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -22,6 +23,7 @@ const browser = await chromium.launch({
   headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+await startCoverage(page, import.meta.url);
 const errors = [];
 page.on("pageerror", err => errors.push(err.message));
 const pending = new Set();
@@ -127,6 +129,6 @@ try {
   assert.deepEqual(errors, []);
   console.log("OK: confirmação segura, reinício com parâmetros originais ou editados, validação e versão fixa");
 } finally {
-  await browser.close();
+  try { await finishCoverage(); } finally { await browser.close(); }
   for (const id of pending) await request(runPath(id) + "/cancel", "POST");
 }
