@@ -102,6 +102,21 @@ jobs:
                 "oci-archive:images/$component.oci.tar" "docker-archive:$archive:batuta-$component:$arch"
               docker image load --input "$archive"
               rm "$archive"
+              image="batuta-$component:$arch"
+              docker image inspect "$image" | jq -e --arg version "$VERSION" --arg sha "$GITHUB_SHA" --arg arch "$arch" '
+                .[0] | .Architecture == $arch and
+                .Config.Labels["org.opencontainers.image.version"] == $version and
+                .Config.Labels["org.opencontainers.image.revision"] == $sha'
+              if [[ "$component" == telegram || "$component" == ework ]]; then
+                docker run --platform "linux/$arch" --rm --network none --entrypoint python "$image" -IB -c '
+          import importlib.util, sqlite3, ssl
+          assert importlib.util.find_spec("pip") is None
+          assert importlib.util.find_spec("ensurepip") is None
+          assert ssl.create_default_context().get_ca_certs()
+          with sqlite3.connect(":memory:") as db:
+              assert db.execute("SELECT 1").fetchone() == (1,)
+          '
+              fi
             done
             result=0
             docker run --platform "linux/$arch" --rm --network none "batuta-ework:$arch" >"$RUNNER_TEMP/ework.log" 2>&1 || result=$?

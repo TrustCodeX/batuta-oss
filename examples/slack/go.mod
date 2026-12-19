@@ -1,6 +1,6 @@
 module example.org/batuta-slack
 
-go 1.26.11
+go 1.26.12
 
 require (
 	golang.org/x/net v0.64.0
