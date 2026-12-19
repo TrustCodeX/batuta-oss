@@ -67,6 +67,7 @@ func inlineDefinition(r *Run, step Step, body []Step) Definition {
 }
 
 func (s *State) scopedRun(parent *Run, d Definition, input Object, scope Object, now time.Time) *Run {
+	d.Environment = parent.Definition.Environment
 	child := s.start(d, input, parent.Correlation, parent.ID, "", now)
 	child.Priority = parent.Priority
 	child.Scope, child.Implicit = copyJSONValue(scope).(Object), true
@@ -221,7 +222,7 @@ func (s *State) fanoutSpecs(r *Run, t *Task, step Step) ([]branchSpec, error) {
 	workflow, _ := t.Input["forkTaskWorkflow"].(string)
 	if workflow != "" {
 		version, _ := t.Input["forkTaskWorkflowVersion"].(float64)
-		d, ok := s.definition(workflow, int(version), false)
+		d, ok := s.definitionIn(workflow, int(version), r.Definition.Environment, false)
 		if !ok {
 			return nil, fmt.Errorf("subworkflow do fork não encontrado: %s", workflow)
 		}

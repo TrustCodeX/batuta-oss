@@ -704,6 +704,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "confirmProductionVersion": {
+                    "type": "integer",
+                    "description": "Informe a versão atual de produção para confirmar a alteração de um workflow protegido."
+                  },
                   "project": {
                     "type": "string",
                     "description": "ID do projeto. Uma string vazia remove a associação."
@@ -854,6 +858,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "confirmProductionVersion": {
+                    "type": "integer",
+                    "description": "Informe a versão atual de produção para confirmar a alteração de um workflow protegido."
+                  },
                   "limit": {
                     "type": "integer",
                     "minimum": 0,
@@ -895,6 +903,7 @@
     "/api/workflows/{name}/{version}": {
       "put": {
         "summary": "Publica uma versão imutável",
+        "description": "Envie environment dev ou sandbox. Produção exige promoção. Depois da adoção, clientes antigos sem environment publicam em dev.",
         "tags": [
           "Workflows"
         ],
@@ -1065,9 +1074,109 @@
         ]
       }
     },
+    "/api/workflows/{name}/{version}/promote": {
+      "post": {
+        "summary": "Promove uma versão para produção",
+        "operationId": "promoteWorkflow",
+        "description": "Apenas administradores. Confirme os testes externos e o nome. A primeira promoção de uma versão sem classificação protege o próprio número. Nos outros casos, cria uma versão protegida e preserva a origem. Repetir com uma versão de produção desatualizada retorna 409.",
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "schema": {
+              "type": "integer"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirmName",
+                  "tested",
+                  "expectedProductionVersion"
+                ],
+                "properties": {
+                  "confirmName": {
+                    "type": "string",
+                    "description": "Nome exato do workflow."
+                  },
+                  "tested": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "expectedProductionVersion": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "productionVersion retornada por GET /api/workflows/{name}/versions. Use 0 para a primeira promoção."
+                  },
+                  "extensionCredentials": {
+                    "type": "object",
+                    "description": "Mapa do ID de credencial de cada instalação de origem para o ID da instalação de produção.",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Versão protegida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Produção mudou, origem arquivada ou dependência indisponível."
+          },
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workflows/{name}/{version}/archive": {
       "post": {
         "summary": "Arquiva uma versão",
+        "description": "Versões de produção são protegidas contra arquivamento e exclusão, inclusive depois de uma nova promoção.",
         "tags": [
           "Workflows"
         ],
@@ -2903,6 +3012,9 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "environment": {
+                    "$ref": "#/components/schemas/Environment"
+                  },
                   "event": {
                     "type": "string"
                   },
@@ -5499,6 +5611,13 @@
                   "step"
                 ],
                 "properties": {
+                  "environment": {
+                    "type": "string",
+                    "enum": [
+                      "dev",
+                      "sandbox"
+                    ]
+                  },
                   "step": {
                     "$ref": "#/components/schemas/Step"
                   },
@@ -5762,6 +5881,13 @@
                     "items"
                   ],
                   "properties": {
+                    "productionVersion": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "nextVersion": {
+                      "type": "integer"
+                    },
                     "name": {
                       "type": "string"
                     },
@@ -5775,6 +5901,14 @@
                           "steps"
                         ],
                         "properties": {
+                          "environment": {
+                            "$ref": "#/components/schemas/Environment"
+                          },
+                          "promotedFrom": {
+                            "type": "integer",
+                            "readOnly": true,
+                            "description": "Versão de origem da promoção."
+                          },
                           "version": {
                             "type": "integer"
                           },
@@ -11480,6 +11614,7 @@
                     "type": "string",
                     "enum": [
                       "admin",
+                      "developer",
                       "viewer"
                     ],
                     "default": "viewer"
@@ -11563,6 +11698,7 @@
                     "type": "string",
                     "enum": [
                       "admin",
+                      "developer",
                       "viewer"
                     ],
                     "description": "A conta inicial admin deve manter o papel admin."
@@ -12650,6 +12786,9 @@
       "ExtensionInstallation": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "credential": {
             "type": "string"
           },
@@ -12806,9 +12945,26 @@
           }
         }
       },
+      "Environment": {
+        "type": "string",
+        "enum": [
+          "dev",
+          "sandbox",
+          "production"
+        ],
+        "description": "Ambiente de execução. Versões sem classificação e credenciais antigas usam as integrações de produção."
+      },
       "Workflow": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
+          "promotedFrom": {
+            "type": "integer",
+            "readOnly": true,
+            "description": "Versão de origem da promoção."
+          },
           "name": {
             "type": "string"
           },
@@ -13159,6 +13315,9 @@
       "Event": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "id": {
             "type": "string"
           },
@@ -13565,6 +13724,9 @@
       "RunSummary": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "id": {
             "type": "string"
           },
@@ -13617,6 +13779,7 @@
             "type": "string",
             "enum": [
               "admin",
+              "developer",
               "viewer"
             ]
           },
@@ -13646,6 +13809,9 @@
       "Webhook": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "name": {
             "type": "string"
           },
@@ -13688,6 +13854,9 @@
       "WorkerCredential": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "id": {
             "type": "string"
           },
@@ -13731,6 +13900,9 @@
       "CreateWorkerCredential": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "name": {
             "type": "string"
           },
@@ -13920,6 +14092,9 @@
       "EventSummary": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "id": {
             "type": "string"
           },
@@ -14385,6 +14560,9 @@
       "ConductorDefinition": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "name": {
             "type": "string"
           },
@@ -14654,6 +14832,9 @@
       "ConductorEventHandler": {
         "type": "object",
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
           "name": {
             "type": "string"
           },
@@ -14894,6 +15075,7 @@
             "type": "string",
             "enum": [
               "admin",
+              "developer",
               "viewer"
             ]
           },

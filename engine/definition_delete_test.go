@@ -170,3 +170,11 @@ func TestDefinitionDeletionLimitAndDependencies(t *testing.T) {
 	call(t, h, "GET", "/api/workflows/old/1", testAdmin, "", 200)
 	call(t, h, "GET", "/api/workflows/old/101", testAdmin, "", 200)
 }
+
+func TestArchivedProductionDeletionProtected(t *testing.T) {
+	var s State
+	s.Definitions = map[string]map[int]Definition{"protected": {1: {Name: "protected", Version: 1, Environment: production, Archived: true}}}
+	if s.checkDefinitionRemoval("protected", 1) == nil {
+		t.Fatal("archived production version must remain protected")
+	}
+}

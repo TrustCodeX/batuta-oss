@@ -60,8 +60,8 @@ const typeFields = {
   WORKER: [["queue", "Fila", "required"], ["domain", "Domínio"]],
   AGENT: [["queue", "Fila do agente", "required"], ["domain", "Domínio"]],
   WAIT: [["seconds", "Duração em segundos", 'type="number" min="0" max="31536000"']],
-  SUB_WORKFLOW: [["workflow", "Workflow chamado"], ["version", "Versão (0 usa a última)", 'type="number" min="0"']],
-  START_WORKFLOW: [["workflow", "Workflow iniciado"], ["version", "Versão (0 usa a última)", 'type="number" min="0"']],
+  SUB_WORKFLOW: [["workflow", "Workflow chamado"], ["version", "Versão (0 usa a atual do ambiente)", 'type="number" min="0"']],
+  START_WORKFLOW: [["workflow", "Workflow iniciado"], ["version", "Versão (0 usa a atual do ambiente)", 'type="number" min="0"']],
   WAIT_SIGNAL: [["signal", "Nome do sinal", "required"]],
   EVENT: [["event", "Evento aguardado", "required"]],
   PUBLISH_EVENT: [["event", "Evento a publicar"]],
@@ -171,10 +171,10 @@ function replaceReferences(value, before, after) {
 export function showBuilder(root, source, ui, nextVersion, projects = [], workflowProject = "") {
   const { escape, button, head, panel, graph, inputField, api, announce, link } = ui;
   const actions = new Map();
-  for (const { credential, manifest, name, online } of ui.extensions || []) {
+  for (const { credential, manifest, name, online, environment } of ui.extensions || []) {
     for (const action of manifest.actions) {
       const binding = { credential, id: manifest.id, version: manifest.version, action: action.id };
-      const title = manifest.name + " · " + action.label + " (" + name + ", v" + manifest.version + ")" + (online ? "" : " · offline");
+      const title = manifest.name + " · " + action.label + " (" + name + " · " + environment + ", v" + manifest.version + ")" + (online ? "" : " · offline");
       actions.set(credential + "/" + action.id, { ...action, binding, title, provider: manifest.name, installation: name, online });
     }
   }
@@ -213,6 +213,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
   };
   if (source) draft.version = nextVersion || source.version + 1;
   delete draft.archived;
+  delete draft.promotedFrom;
   const scopes = [];
   let steps = draft.steps;
   let index = 0;
@@ -257,7 +258,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     inputField("name", "Nome do workflow", draft.name, 'pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" required' + (source ? " readonly" : "")) +
     '<div class="split">' + inputField("version", "Versão", draft.version, 'type="number" min="1" required') +
     '<label>Projeto<select name="project" aria-label="Projeto">' + options([["", "Sem projeto"], ...projects.map(p => [p.id, p.name])], workflowProject) +
-    '</select></label></div>' + inputField("description", "Descrição", draft.description || "") + inputsEditor +
+    '</select></label></div>' + ui.environmentField(draft.environment) + inputField("description", "Descrição", draft.description || "") + inputsEditor +
     '<details><summary>Saída e variáveis</summary><div class="builder-details stack">' +
     parameterFields("output", "Saída da execução", draft.output || {}, escape) +
     parameterFields("variables", "Variáveis iniciais", draft.variables || {}, escape) +
@@ -266,6 +267,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
     '</div></details></form></details><div id="builder-step"></div></div></div></div><datalist id="builder-paths"></datalist>';
 
   const meta = root.querySelector("#builder-meta");
+  if (source && !ui.isAdmin()) meta.elements.project.disabled = true;
   const error = root.querySelector("#builder-error");
   const list = root.querySelector("#builder-list");
   const listSearch = root.querySelector("[data-builder-search]");
@@ -826,7 +828,7 @@ function mapData(control) {
     context: () => ({ steps, step: steps[index], nested: !!scopes.length }),
     schema: () => visualInputs ? readInputSchema()?.schema : schemaSpec?.schema,
     parameters: () => ({
-      name: meta.elements.name.value.trim(), version: Number(meta.elements.version.value),
+      environment: meta.elements.environment.value, name: meta.elements.name.value.trim(), version: Number(meta.elements.version.value),
       variables: readCollection(meta.querySelector('[data-parameters="variables"]')),
     }),
     applyMapping, fail, clearError, storeStep, renderStructure, showPane,
@@ -1068,6 +1070,7 @@ function mapData(control) {
         }
         const data = new FormData(meta);
         draft.name = data.get("name").trim();
+        draft.environment = data.get("environment");
         draft.version = Number(data.get("version"));
         draft.description = data.get("description");
         for (const key of ["output", "variables"]) draft[key] = readCollection(meta.querySelector('[data-parameters="' + key + '"]'));
@@ -1090,7 +1093,7 @@ function mapData(control) {
           announce(validation.warnings.length ? validation.warnings.join(" · ") : "Definição válida.");
           return;
         }
-        const project = data.get("project");
+        const project = data.get("project") ?? workflowProject;
         const assign = source ? project !== workflowProject : Boolean(project);
         const assignment = assign ? "?project=" + encodeURIComponent(project) : "";
         const saved = await api("/api/workflows/" + encodeURIComponent(draft.name) + "/" + draft.version + assignment, "PUT", draft);

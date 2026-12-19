@@ -254,7 +254,7 @@ func (s *State) claimSystem(kind string, now time.Time) *Claim {
 	}
 	extend(t, now)
 	selected.run.note(now, t.Ref+" · execução interna iniciada")
-	return &Claim{Task: t, RunID: selected.run.ID, workflowName: selected.run.Definition.Name, credentialRef: selected.step.CredentialRef}
+	return &Claim{Task: t, RunID: selected.run.ID, environment: selected.run.Definition.Environment, workflowName: selected.run.Definition.Name, credentialRef: selected.step.CredentialRef}
 }
 
 func runSystemWork(ctx context.Context, store *Store, kind string, execute func(context.Context, *Claim) (Object, error)) {

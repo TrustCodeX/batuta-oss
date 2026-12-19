@@ -75,7 +75,7 @@ func (a *api) performRunAction(r *http.Request, action string, restart *restartR
 		if err != nil {
 			return err
 		}
-		if existing == nil || !authenticatedPrincipal(r).allowsWorkflow(existing.Definition.Name) {
+		if existing == nil || !authenticatedPrincipal(r).allowsDefinition(existing.Definition) {
 			return problem(404, "execução não encontrada")
 		}
 		next, err = s.replayRunWith(replay, lookup)

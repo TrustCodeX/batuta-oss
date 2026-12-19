@@ -61,16 +61,17 @@ type oidcFlow struct {
 }
 
 type oidcSettings struct {
-	Issuer        string
-	ProviderName  string
-	PublicURL     string
-	ClientID      string
-	ClientSecret  string
-	FlowKey       string
-	AdminGroups   []string
-	AdminSubjects []string
-	ViewerGroups  []string
-	Lifetime      time.Duration
+	Issuer          string
+	ProviderName    string
+	PublicURL       string
+	ClientID        string
+	ClientSecret    string
+	FlowKey         string
+	AdminGroups     []string
+	AdminSubjects   []string
+	DeveloperGroups []string
+	ViewerGroups    []string
+	Lifetime        time.Duration
 }
 
 type consoleProvider struct {
@@ -121,7 +122,8 @@ func openConsoleOIDCFromEnv(ctx context.Context) (*consoleOIDC, error) {
 		ClientSecret: os.Getenv("BATUTA_OIDC_CLIENT_SECRET"), FlowKey: os.Getenv("BATUTA_OIDC_FLOW_KEY"),
 		ProviderName: strings.TrimSpace(os.Getenv("BATUTA_OIDC_PROVIDER_NAME")),
 		AdminGroups:  envList(os.Getenv("BATUTA_OIDC_ADMIN_GROUPS")), AdminSubjects: envList(os.Getenv("BATUTA_OIDC_ADMIN_SUBJECTS")),
-		ViewerGroups: envList(os.Getenv("BATUTA_OIDC_VIEWER_GROUPS")), Lifetime: lifetime,
+		DeveloperGroups: envList(os.Getenv("BATUTA_OIDC_DEVELOPER_GROUPS")),
+		ViewerGroups:    envList(os.Getenv("BATUTA_OIDC_VIEWER_GROUPS")), Lifetime: lifetime,
 	})
 	if err != nil {
 		return nil, err
@@ -353,6 +355,9 @@ func (a *consoleOIDC) configuredRole(subject string, groups []string) string {
 	if overlaps([]string{subject}, a.settings.AdminSubjects) || overlaps(groups, a.settings.AdminGroups) {
 		return "admin"
 	}
+	if overlaps(groups, a.settings.DeveloperGroups) {
+		return "developer"
+	}
 	if overlaps(groups, a.settings.ViewerGroups) {
 		return "viewer"
 	}
@@ -583,6 +588,23 @@ func (a *api) httpPrincipal(r *http.Request, workerRoute, workerUpdate bool) (pr
 		return principal{}, nil
 	}
 	return a.sessionPrincipal(r)
+}
+
+func developerRoute(pattern string) bool {
+	switch pattern {
+	case "GET /api/extensions", "POST /api/meta/import", "POST /api/workflows/validate", "POST /api/workflows/test-step",
+		"PUT /api/workflows/{name}/{version}", "POST /api/workflows/{name}/{version}/archive",
+		"POST /api/workflows/{name}/{version}/start", "POST /api/workflows/{name}/{version}/test":
+		return true
+	}
+	return viewerCanRead(pattern)
+}
+
+func (p principal) checkDevelopment(environment string) error {
+	if p.Role == "developer" && environment != "dev" && environment != "sandbox" {
+		return problem(403, "desenvolvedores só podem alterar ou executar versões de dev e sandbox")
+	}
+	return nil
 }
 
 func viewerCanRead(pattern string) bool {

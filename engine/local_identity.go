@@ -226,7 +226,7 @@ func (a *api) listLocalUsers(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func validLocalRole(role string) bool {
-	return role == "admin" || role == "viewer"
+	return role == "admin" || role == "developer" || role == "viewer"
 }
 
 func (a *api) createLocalUser(w http.ResponseWriter, r *http.Request) error {
@@ -249,7 +249,7 @@ func (a *api) createLocalUser(w http.ResponseWriter, r *http.Request) error {
 		input.Role = "viewer"
 	}
 	if !validLocalRole(input.Role) {
-		return problem(http.StatusBadRequest, "papel local inválido: use admin ou viewer")
+		return problem(http.StatusBadRequest, "papel local inválido: use admin, developer ou viewer")
 	}
 	password, err := newLocalPassword(input.Password)
 	if err != nil {
@@ -290,7 +290,7 @@ func (a *api) updateLocalUser(w http.ResponseWriter, r *http.Request) error {
 		return problem(http.StatusBadRequest, "informe a nova senha, o estado ou o papel da conta")
 	}
 	if input.Role != nil && !validLocalRole(*input.Role) {
-		return problem(http.StatusBadRequest, "papel local inválido: use admin ou viewer")
+		return problem(http.StatusBadRequest, "papel local inválido: use admin, developer ou viewer")
 	}
 	if username == localAdminUsername && ((input.Disabled != nil && *input.Disabled) || (input.Role != nil && *input.Role != "admin")) {
 		return problem(http.StatusConflict, "a conta inicial admin precisa permanecer ativa e administradora")

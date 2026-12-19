@@ -70,6 +70,12 @@ func kafkaTestSettings(t *testing.T) kafkaSettings {
 }
 
 func TestKafkaWorkflowDelivery(t *testing.T) {
+	for _, env := range []string{"", "sandbox"} {
+		t.Run(integrationEnvironment(env), func(t *testing.T) { checkKafkaWorkflowDelivery(t, env) })
+	}
+}
+
+func checkKafkaWorkflowDelivery(t *testing.T, env string) {
 	settings := kafkaTestSettings(t)
 	broker := settings.Brokers[0]
 	topic := setting("BATUTA_TEST_KAFKA_TOPIC", "batuta.workflow.test")
@@ -96,14 +102,15 @@ func TestKafkaWorkflowDelivery(t *testing.T) {
 	a := &api{store, testAdmin, testWorker}
 	h := a.router()
 	id := newID()
-	definition := `{"name":"kafka-test","version":1,"tasks":[{"name":"emit","taskReferenceName":"emit","type":"KAFKA_PUBLISH",` +
+	definition := `{"name":"kafka-test","environment":"` + env + `","version":1,"tasks":[{"name":"emit","taskReferenceName":"emit","type":"KAFKA_PUBLISH",` +
 		`"inputParameters":{"kafka_request":{"topic":"` + topic + `","bootStrapServers":"` + broker + `","key":"` + id + `",` +
 		`"value":{"payment":"` + id + `","accepted":true},"headers":{"origin":"batuta"}}}}]}`
 	call(t, h, "POST", "/api/meta/import", testAdmin, definition, 201)
 	run := parse[Run](t, call(t, h, "POST", "/api/workflows/kafka-test/1/start", testAdmin, "{}", 201))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	done := make(chan struct{})
-	go func() { defer close(done); runSystemWork(ctx, store, "KAFKA_PUBLISH", publisher.publishTask) }()
+	profiles := environmentIntegrations{integrationEnvironment(env): {kafka: publisher}}
+	go func() { defer close(done); runSystemWork(ctx, store, "KAFKA_PUBLISH", profiles.execute) }()
 	defer func() { cancel(); <-done }()
 	var message *kgo.Record
 	for message == nil {

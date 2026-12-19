@@ -11,6 +11,7 @@ import (
 )
 
 type conductorDefinition struct {
+	Environment     string          `json:"environment,omitempty"`
 	InputSchema     *SchemaSpec     `json:"inputSchema"`
 	OutputSchema    *SchemaSpec     `json:"outputSchema"`
 	EnforceSchema   *bool           `json:"enforceSchema"`
@@ -77,7 +78,7 @@ type taskDefinition struct {
 }
 
 func importConductor(src conductorDefinition, policies map[string]taskDefinition) (Definition, error) {
-	d := Definition{Name: src.Name, Version: src.Version, Description: src.Description, Output: src.Output, Restartable: src.Restartable, FailureWorkflow: src.FailureWorkflow, Timeout: src.Timeout, Variables: src.Variables, InputSchema: src.InputSchema, OutputSchema: src.OutputSchema, EnforceSchema: src.EnforceSchema}
+	d := Definition{Environment: src.Environment, Name: src.Name, Version: src.Version, Description: src.Description, Output: src.Output, Restartable: src.Restartable, FailureWorkflow: src.FailureWorkflow, Timeout: src.Timeout, Variables: src.Variables, InputSchema: src.InputSchema, OutputSchema: src.OutputSchema, EnforceSchema: src.EnforceSchema}
 	if d.EnforceSchema == nil {
 		enforce := false
 		d.EnforceSchema = &enforce
@@ -245,13 +246,16 @@ func (a *api) conductorImport(w http.ResponseWriter, r *http.Request) error {
 	if err := json.Unmarshal(data, &source); err != nil {
 		return problem(400, err.Error())
 	}
+	if err := authenticatedPrincipal(r).checkDevelopment(source.Environment); err != nil {
+		return err
+	}
 	var result Definition
 	err := a.store.updateExecution(func(s *State) error {
 		d, err := importConductor(source, s.TaskDefinitions)
 		if err != nil {
 			return problem(400, err.Error())
 		}
-		if err := s.pinDefinition(&d); err != nil {
+		if err := s.preparePublication(&d); err != nil {
 			return problem(400, err.Error())
 		}
 		result = d
@@ -266,6 +270,10 @@ func (a *api) conductorImport(w http.ResponseWriter, r *http.Request) error {
 		}
 		if _, exists := s.Definitions[d.Name][d.Version]; exists || s.DeletedDefinitions[d.Name][d.Version] {
 			return problem(409, "versão já publicada")
+		}
+		if d.Environment != "" {
+			raw["environment"] = d.Environment
+			data, _ = json.Marshal(raw)
 		}
 		s.Definitions[d.Name][d.Version], s.Conductor[d.Name][d.Version] = d, data
 		s.audit(authenticatedPrincipal(r), "workflow.import", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), "")
@@ -292,7 +300,7 @@ func (a *api) conductorMetadata(w http.ResponseWriter, r *http.Request) error {
 	}
 	return a.showActive(w, func(s *State) any {
 		d, ok := s.definition(r.PathValue("name"), v, false)
-		if !ok {
+		if !ok || !authenticatedPrincipal(r).allowsDefinition(d) {
 			return nil
 		}
 		if raw, ok := s.Conductor[d.Name][d.Version]; ok {
@@ -311,7 +319,11 @@ func conductorDefView(d Definition) Object {
 		}
 		tasks = append(tasks, Object{"name": name, "type": kind, "taskReferenceName": step.ID, "inputParameters": step.Input, "optional": step.Optional})
 	}
-	return Object{"name": d.Name, "version": d.Version, "description": d.Description, "tasks": tasks, "outputParameters": d.Output, "failureWorkflow": d.FailureWorkflow}
+	view := Object{"name": d.Name, "version": d.Version, "description": d.Description, "tasks": tasks, "outputParameters": d.Output, "failureWorkflow": d.FailureWorkflow}
+	if d.Environment != "" {
+		view["environment"] = d.Environment
+	}
+	return view
 }
 
 func (a *api) conductorTaskDefs(w http.ResponseWriter, r *http.Request) error {

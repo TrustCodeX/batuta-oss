@@ -205,7 +205,7 @@ func (a *api) definitionMermaid(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if !found || !authenticatedPrincipal(r).allowsWorkflow(name) {
+	if !found || !authenticatedPrincipal(r).allowsDefinition(def) {
 		return problem(404, "definição não encontrada")
 	}
 	return respondMermaid(w, r, buildDiagram(def.Steps, nil, ""))

@@ -132,7 +132,7 @@ func (s *State) pinDefinition(d *Definition) error {
 	} else if err := s.pinPair(&d.InputSchema, &d.OutputSchema); err != nil {
 		return err
 	}
-	return s.pinStepSchemas(d.Steps)
+	return s.pinStepSchemas(d.Steps, d.Environment)
 }
 
 func (s *State) pinPair(input, output **SchemaSpec) error {
@@ -144,11 +144,11 @@ func (s *State) pinPair(input, output **SchemaSpec) error {
 	return err
 }
 
-func (s *State) pinStepSchemas(steps []Step) error {
+func (s *State) pinStepSchemas(steps []Step, environment string) error {
 	for i := range steps {
 		step := &steps[i]
 		if step.Extension != nil {
-			if err := s.validateExtension(*step); err != nil {
+			if err := s.validateExtension(*step, environment); err != nil {
 				return fmt.Errorf("%s: %w", step.ID, err)
 			}
 		}
@@ -156,7 +156,7 @@ func (s *State) pinStepSchemas(steps []Step) error {
 			return fmt.Errorf("%s: %w", step.ID, err)
 		}
 		if step.Loop != nil {
-			if err := s.pinStepSchemas(step.Loop.Body); err != nil {
+			if err := s.pinStepSchemas(step.Loop.Body, environment); err != nil {
 				return err
 			}
 		}

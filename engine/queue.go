@@ -57,8 +57,9 @@ func (s *State) pollFor(queue, domain, worker string, count int, legacy, allowAg
 	candidates := []candidate{}
 	var readyAt time.Time
 	running := 0
+	environment := integrationEnvironment(s.WorkerCredentials[credential].Environment)
 	for _, run := range s.Runs {
-		if final(run.Status) {
+		if final(run.Status) || integrationEnvironment(run.Definition.Environment) != environment {
 			continue
 		}
 		for _, step := range run.Definition.Steps {
@@ -84,11 +85,15 @@ func (s *State) pollFor(queue, domain, worker string, count int, legacy, allowAg
 	if policy.Concurrent > 0 {
 		count = min(count, max(0, policy.Concurrent-running))
 	}
+	rateKey := queue
+	if environment != production {
+		rateKey += "@" + environment
+	}
 	if policy.RateLimit > 0 {
 		if s.Dispatches == nil {
 			s.Dispatches = map[string][]time.Time{}
 		}
-		prior := s.Dispatches[queue]
+		prior := s.Dispatches[rateKey]
 		threshold := now.Add(-time.Duration(max(1, policy.RateWindow)) * time.Second)
 		kept := prior[:0]
 		for _, at := range prior {
@@ -96,7 +101,7 @@ func (s *State) pollFor(queue, domain, worker string, count int, legacy, allowAg
 				kept = append(kept, at)
 			}
 		}
-		s.Dispatches[queue] = kept
+		s.Dispatches[rateKey] = kept
 		count = min(count, max(0, policy.RateLimit-len(kept)))
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -114,7 +119,7 @@ func (s *State) pollFor(queue, domain, worker string, count int, legacy, allowAg
 	for _, next := range candidates[:min(count, len(candidates))] {
 		claims = append(claims, claimWorkerTask(next, worker, legacy, now))
 		if policy.RateLimit > 0 {
-			s.Dispatches[queue] = append(s.Dispatches[queue], now)
+			s.Dispatches[rateKey] = append(s.Dispatches[rateKey], now)
 		}
 	}
 	return claims, readyAt

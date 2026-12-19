@@ -8,7 +8,7 @@ import (
 
 func (a *api) canExternallySkip(actor principal, run *Run, ref string, task *Task) bool {
 	workflowClient := actor.Role == workflowClientRole && a.store.workflowClientStepSkip &&
-		actor.allowsWorkflow(run.Definition.Name)
+		actor.allowsDefinition(run.Definition)
 	if (actor.Role != "admin" && !workflowClient) || final(run.Status) || task == nil || task.Status != "WAITING" {
 		return false
 	}
@@ -86,7 +86,7 @@ func (a *api) skipExternalStep(w http.ResponseWriter, r *http.Request) error {
 	ref := r.PathValue("ref")
 	err := a.store.updateActive(func(s *State) error {
 		run := s.Runs[r.PathValue("id")]
-		if run == nil || !actor.allowsWorkflow(run.Definition.Name) {
+		if run == nil || !actor.allowsDefinition(run.Definition) {
 			return problem(404, "execução ativa não encontrada")
 		}
 		task := last(run, ref)

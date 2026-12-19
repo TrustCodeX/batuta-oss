@@ -1,10 +1,10 @@
-# Batuta v0.41.0 · Capacidade medida / Measured capacity
+# Batuta P14/P15 · Capacidade medida / Measured capacity
 
-[Dados das quatro rodadas / Four trial results](capacity-v0.41.0.json) · [Reprodução / Reproduction](../tests/transports/README.md#independent-starts-and-endurance) · [Configuração / Configuration](postgres-revision.md#independent-start-batches--inícios-em-lote)
+[Dados das quatro rodadas / Four trial results](capacity-p15.json) · [Reprodução / Reproduction](../tests/transports/README.md#independent-starts-and-endurance) · [Configuração / Configuration](postgres-revision.md#independent-start-batches--inícios-em-lote)
 
 ## Português
 
-As medições usam candidatos anteriores à atualização de dependências do PR #41. O CI valida a build final separadamente.
+As medições usam candidatos anteriores aos PRs #41 (dependências) e #42 (ambientes). O CI valida a build final separadamente.
 
 **250 execuções por segundo durante 30 minutos**, com um milhão de execuções anteriores no PostgreSQL. O gerador enviou todos os 450 mil pedidos. O motor concluiu 449.992 na janela e os oito restantes durante a drenagem. Houve 450 mil IDs distintos e 450 mil chamadas ao worker. O teste não registrou duplicações, expirações ou retentativas de início nessa rodada.
 
@@ -20,7 +20,7 @@ As medições usam candidatos anteriores à atualização de dependências do PR
 ### O que muda sob falha e sobrecarga
 
 - Aos 15 minutos da rodada de 250/s, o laboratório interrompeu o líder do stream. A eleição levou 7,38 s. Os 353 workers desconectados se reconectaram antes de o nó voltar. O conjunto voltou a ficar sincronizado 430 ms após o início da recuperação da réplica.
-- A 500/s com falha, a fila já crescia antes da interrupção. O gerador deixou de enviar 38.529 pedidos. Os 411.471 enviados terminaram com sucesso, com p95 de 15,39 s. O teste de 500/s com falha da v0.39.0 tinha registrado 306,3 conclusões/s. A v0.41.0 registrou 452,0/s na mesma classe de teste. Há uma amostra por cenário e variação de I/O entre rodadas.
+- A 500/s com falha, a fila já crescia antes da interrupção. O gerador deixou de enviar 38.529 pedidos. Os 411.471 enviados terminaram com sucesso, com p95 de 15,39 s. O teste de 500/s com falha da v0.39.0 tinha registrado 306,3 conclusões/s. O candidato P14/P15 registrou 452,0/s na mesma classe de teste. Há uma amostra por cenário e variação de I/O entre rodadas.
 - Na rodada concorrente de 500/s, outras compilações e testes compartilhavam a máquina. O gerador deixou de enviar 162.276 pedidos e 371 execuções expiraram. A repetição isolada usou o diretório de dados do PostgreSQL no volume compartilhado com o Mac. Uma tentativa interrompida por falta de espaço na VM foi descartada. Não atribua a diferença a uma única causa.
 - Na rodada de 250/s, **224.461 commits de início** atenderam 450 mil pedidos, 50,1% abaixo de um commit por início. Essa redução se refere apenas a essa etapa.
 - Para dimensionar uma instalação, repita com as etapas, dependências externas e tamanhos de entrada reais. Observe a espera na fila, as sincronizações de WAL, as expirações e o p95. **500/s com falha não foi uma taxa sustentada** neste ambiente.
@@ -33,7 +33,7 @@ Uma base nova por rodada, com um milhão de execuções encerradas, 4.143 regist
 
 ## English
 
-Measurements used candidates built before the dependency update in PR #41. CI validates the final build separately.
+Measurements used candidates built before PR #41 (dependencies) and PR #42 (environments). CI validates the final build separately.
 
 **250 runs per second for 30 minutes** with one million historical runs in PostgreSQL. All 450,000 scheduled requests were sent. The engine finished 449,992 within the window and the remaining eight during drainage. The trial recorded 450,000 distinct IDs, 450,000 worker calls, no duplicate calls, no timeouts and no start retries.
 
@@ -49,7 +49,7 @@ Measurements used candidates built before the dependency update in PR #41. CI va
 ### Failure and overload
 
 - The test stopped the stream leader halfway through the 250/s run. Election took 7.38 s. All 353 disconnected workers reconnected before the stopped node restarted. Replicas caught up 430 ms after restart began.
-- At 500/s the queue was already growing before the fault. The generator skipped 38,529 arrivals. All 411,471 submitted runs completed, with a p95 of 15.39 s. The equivalent v0.39.0 fault trial recorded 306.3 completions/s. The v0.41.0 trial recorded 452.0/s. There was one sample per scenario and I/O varied between runs.
+- At 500/s the queue was already growing before the fault. The generator skipped 38,529 arrivals. All 411,471 submitted runs completed, with a p95 of 15.39 s. The equivalent v0.39.0 fault trial recorded 306.3 completions/s. The P14/P15 trial recorded 452.0/s. There was one sample per scenario and I/O varied between runs.
 - Other builds and tests shared the host in the competing-load trial. The generator skipped 162,276 arrivals and 371 runs timed out. The isolated repeat used a PostgreSQL data directory mounted from the Mac. An attempt interrupted by VM disk exhaustion was discarded. Multiple factors could explain the difference.
 - At 250/s, **224,461 start commits** served 450,000 requests. This is 50.1% fewer than one commit per start. The reduction applies only to starts.
 - Size your installation by repeating the trial with real steps, external dependencies and payload sizes. Track queue delay, WAL syncs, timeouts and p95 latency. **The fault trial did not sustain 500/s** on this host.

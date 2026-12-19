@@ -12,8 +12,9 @@ import (
 )
 
 type kafkaIngress struct {
-	options   []kgo.Opt
-	namespace string
+	environment string
+	options     []kgo.Opt
+	namespace   string
 }
 
 func newKafkaIngress(settings kafkaSettings, topics []string, group, namespace string) (*kafkaIngress, error) {
@@ -105,7 +106,7 @@ func (ingress *kafkaIngress) persist(store *Store, records []*kgo.Record) error 
 				reason = "envelope Kafka precisa conter um objeto payload"
 			} else {
 				_, created, err := s.publishEvent(Event{
-					ID: eventID, Source: "kafka", Name: "kafka:" + record.Topic, Correlation: envelope.Correlation, Payload: envelope.Payload,
+					Environment: ingress.environment, ID: eventID, Source: "kafka", Name: "kafka:" + record.Topic, Correlation: envelope.Correlation, Payload: envelope.Payload,
 				}, now)
 				if err == nil {
 					changed = changed || created

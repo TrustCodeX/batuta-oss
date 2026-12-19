@@ -254,6 +254,8 @@ WHERE q.queue=$1 AND q.domain=$2 AND q.ready_at <= $4 AND (q.kind='WORKER' OR $3
   -- Recheck the canonical task on the updated row before it consumes a LIMIT slot.
   AND r.payload->'tasks'->q.ref->-1->>'id' = q.task_id
   AND r.payload->'tasks'->q.ref->-1->>'status' = 'QUEUED'
+  AND coalesce(r.payload->'definition'->>'environment','production') =
+      coalesce((SELECT payload->>'environment' FROM batuta_record WHERE bucket='workerCredentials' AND record_key=$6),'production')
   AND coalesce(r.payload->'tasks'->q.ref->-1->>'workerCredentialId', $6::text) = $6
 ORDER BY q.priority DESC, q.ready_at, q.task_id
 LIMIT $5 FOR UPDATE OF r SKIP LOCKED

@@ -138,6 +138,12 @@ func TestWebhookStartsWorkflowAndResumesCorrelatedEvent(t *testing.T) {
 		}
 	}
 	waiting()
+	sandbox := parse[Object](t, call(t, router, "PUT", "/api/webhooks/teste", testAdmin,
+		`{"environment":"sandbox","event":"pagamento.confirmado","enabled":true}`, 200))
+	call(t, router, "PUT", "/api/webhooks/teste", testAdmin,
+		`{"environment":"production","event":"pagamento.confirmado","enabled":true}`, 409)
+	fire("teste", sandbox["secret"].(string), "pedido-B42", `{"environment":"production","status":"outro-ambiente"}`)
+	waiting()
 	fire("pagamentos", payments, "pedido-B43", `{"status":"outra-execucao"}`)
 	waiting()
 	fire("pagamentos", payments, "pedido-B42", `{"status":"confirmado"}`)
@@ -148,6 +154,12 @@ func TestWebhookStartsWorkflowAndResumesCorrelatedEvent(t *testing.T) {
 }
 
 func TestJetStreamBridge(t *testing.T) {
+	for _, env := range []string{"", "dev"} {
+		t.Run(integrationEnvironment(env), func(t *testing.T) { checkJetStreamBridge(t, env) })
+	}
+}
+
+func checkJetStreamBridge(t *testing.T, env string) {
 	target := os.Getenv("BATUTA_TEST_NATS_URL")
 	if target == "" {
 		t.Skip("BATUTA_TEST_NATS_URL not set")
@@ -179,19 +191,21 @@ func TestJetStreamBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bridge.close()
+	bridge.environment = env
+	profiles := environmentIntegrations{integrationEnvironment(env): {nats: bridge}}
 	store, _ := openStore("")
 	h := (&api{store, testAdmin, testWorker}).router()
 	call(t, h, "PUT", "/api/workflows/nats/1", testAdmin,
-		`{"steps":[{"id":"send","type":"NATS_PUBLISH","input":{"subject":"`+out+`","payload":{"ok":true}}}]}`, 201)
+		`{"environment":"`+env+`","steps":[{"id":"send","type":"NATS_PUBLISH","input":{"subject":"`+out+`","payload":{"ok":true}}}]}`, 201)
 	call(t, h, "PUT", "/api/triggers/ingest", testAdmin, `{"event":"test.ingress","workflow":"nats","version":1,"enabled":true}`, 200)
 	if err = bridge.subscribe(ctx, store); err != nil {
 		t.Fatal(err)
 	}
 	publishDone := make(chan struct{})
-	go func() { defer close(publishDone); runSystemWork(ctx, store, "NATS_PUBLISH", bridge.publishTask) }()
+	go func() { defer close(publishDone); runSystemWork(ctx, store, "NATS_PUBLISH", profiles.execute) }()
 	defer func() { cancel(); <-publishDone }()
 	for i := 0; i < 2; i++ {
-		if _, err = js.Publish(ctx, in, []byte(`{"id":"once","name":"test.ingress","payload":{"ok":true}}`)); err != nil {
+		if _, err = js.Publish(ctx, in, []byte(`{"id":"once","environment":"sandbox","name":"test.ingress","payload":{"ok":true}}`)); err != nil {
 			t.Fatal(err)
 		}
 	}

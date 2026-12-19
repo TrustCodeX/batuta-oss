@@ -22,7 +22,7 @@ type AuditEntry struct {
 }
 
 func (s *State) audit(user principal, action, resource, target, runID string) {
-	if user.Role != "admin" && !(user.Role == workflowClientRole && action == "task.skip") {
+	if user.Role != "admin" && user.Role != "developer" && !(user.Role == workflowClientRole && action == "task.skip") {
 		return
 	}
 	s.appendAudit(AuditEntry{Actor: user.actorLabel(), AuthMethod: user.Method,

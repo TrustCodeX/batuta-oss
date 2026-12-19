@@ -54,12 +54,24 @@ const workflowRunsLink = name => "#/runs?" + new URLSearchParams({ workflow: nam
 const definitionLink = d => "#/workflows/" + segment(d.name) + "/" + Number(d.version);
 const projectLink = id => "#/projects/" + segment(id);
 const builderLink = d => d ? "#/workflows/edit/" + segment(d.name) + "/" + Number(d.version) : "#/workflows/new";
-const editorUI = extensions => ({ extensions, confirmation, replayHeaders, escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
+const editorUI = extensions => ({ extensions, environmentField, isAdmin, confirmation, replayHeaders, escape, button, head, panel, graph, jsonField, inputField, api, announce, link: definitionLink });
 const writeButton = (label, action, type) => isAdmin() ? button(label, action, type) : "";
 const button = (label, action, type = "") => '<button class="button ' + type + '" data-action="' + action + '" type="button">' + label + '</button>';
 const empty = (title, description = "") => '<div class="empty"><strong>' + title + '</strong>' + (description ? '<p>' + description + '</p>' : "") + '</div>';
 
 const isAdmin = () => session?.role === "admin";
+const canDevelop = () => isAdmin() || session?.role === "developer";
+const environmentNames = { dev: "Desenvolvimento", sandbox: "Sandbox", production: "Produção", "": "Sem classificação" };
+function environmentBadge(env, current = false) {
+  return '<span class="pill env-' + escape(env || "legacy") + '">' +
+    escape(environmentNames[env || ""]) + (current ? " · atual" : "") + '</span>';
+}
+function environmentField(value = "dev", includeProduction = false) {
+  return '<label>Ambiente<select name="environment" aria-label="Ambiente" required>' +
+    (includeProduction ? ["dev", "sandbox", "production"] : ["dev", "sandbox"]).map(key =>
+      '<option value="' + key + '"' + (key === value ? " selected" : "") + '>' + environmentNames[key] + '</option>').join("") +
+    '</select></label>';
+}
 const authHeaders = () => token ? { Authorization: "Bearer " + token } : {};
 const replayHeaders = () => ({ "Idempotency-Key": crypto.randomUUID?.() ||
   Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("") });
@@ -219,7 +231,7 @@ function frame(section) {
     '<button type="button" class="menu-toggle" aria-expanded="false" aria-controls="sidebar-links">Menu</button></div>' +
     '<div class="sidebar-links" id="sidebar-links"><nav aria-label="Navegação principal">' + nav + '</nav><div class="session-label"><strong>' +
     escape((session.name || session.email) || (isAdmin() ? "Administração" : "Consulta")) + '</strong>' +
-    ((session.name || session.email) ? '<small>' + (isAdmin() ? "Administração" : "Somente leitura") + '</small>' : "") +
+    ((session.name || session.email) ? '<small>' + (isAdmin() ? "Administração" : canDevelop() ? "Desenvolvimento" : "Somente leitura") + '</small>' : "") +
     '</div><button type="button" class="sign-out">Sair</button></div></aside>' +
     '<main><div class="topbar"><span>Console / ' + sections[section][0] + '</span><span class="connection" id="connection">Verificando motor</span></div>' +
     '<div class="content" id="content" aria-busy="true"><p class="dim">Carregando…</p></div></main></div>';
@@ -366,10 +378,10 @@ function startParameters(data) {
 
 function importDefinition() {
   let result;
-  modal("Importar definição do Conductor", jsonField("definition", "JSON do Conductor", { name: "workflow", version: 1, tasks: [
+  modal("Importar definição do Conductor", environmentField() + jsonField("definition", "JSON do Conductor", { name: "workflow", version: 1, tasks: [
     { name: "fila", taskReferenceName: "etapa", type: "SIMPLE" },
   ] }, 14), "Publicar importação", async data => {
-    result = await api("/api/meta/import", "POST", parseJSON(data, "definition"));
+    result = await api("/api/meta/import", "POST", { ...parseJSON(data, "definition"), environment: data.get("environment") });
   }, () => {
     announce("Definição importada.");
     location.hash = definitionLink(result);
@@ -378,11 +390,11 @@ function importDefinition() {
 
 function editDefinition(existing, nextVersion) {
   const initial = existing || { name: "", version: 1, steps: [{ id: "iniciar", type: "SET" }] };
-  const { archived, ...definition } = initial;
+  const { archived, environment, promotedFrom, ...definition } = initial;
   if (existing && initial !== demo) definition.version = nextVersion || definition.version + 1;
   let result;
-  modal("Publicar workflow", jsonField("definition", "Definição JSON", definition, 17), "Publicar versão", async data => {
-    const body = parseJSON(data, "definition");
+  modal("Publicar workflow", environmentField(environment) + jsonField("definition", "Definição JSON", definition, 17), "Publicar versão", async data => {
+    const body = { ...parseJSON(data, "definition"), environment: data.get("environment") };
     if (!body.name || !Number.isInteger(body.version)) throw new Error("Informe o nome e uma versão inteira.");
     result = await api(workflowPath(body), "PUT", body);
   }, () => {
@@ -422,15 +434,15 @@ function queueDeletions(defs, after) {
 }
 
 function definitionTable(defs, fallback = empty("Nenhum workflow encontrado"), selection) {
-  return table(["Nome", "Versão", "Etapas", "Status"], defs.map(d => {
+  return table(["Nome", "Versão", "Ambiente", "Etapas", "Status"], defs.map(d => {
     const job = selection?.jobs.get(versionKey(d));
     const pending = job?.status === "DELETING";
-    const check = selection && d.archived && !pending ?
+    const check = selection && d.environment !== "production" && d.archived && !pending ?
       '<input type="checkbox" class="definition-check" data-select-version="' + escape(versionKey(d)) +
       '" aria-label="Selecionar ' + escape(versionLabel(d)) + '"' + (selection.keys.has(versionKey(d)) ? " checked" : "") + '>' : "";
     return [check + '<a href="' + definitionLink(d) + '">' + escape(d.name) + '</a>' +
       (d.description ? '<br><small>' + escape(d.description) + '</small>' : ""),
-      "v" + d.version, d.steps.length, badge(pending ? "DELETING" : d.archived ? "ARCHIVED" : "ACTIVE") +
+      "v" + d.version, environmentBadge(d.environment, d.current), d.steps.length, badge(pending ? "DELETING" : d.archived ? "ARCHIVED" : "ACTIVE") +
       (job?.error ? '<br><small class="form-error">' + escape(job.error) + '</small>' : "")];
   }), fallback);
 }
@@ -481,7 +493,7 @@ async function workflows(root) {
   const maxRun = Math.max(1, ...lastDay.map(([, count]) => count));
   const totalRuns = Object.values(overview.runs).reduce((sum, count) => sum + count, 0);
   root.innerHTML = head("Workflows", "Publique definições e acompanhe as execuções dos seus serviços.",
-    (isAdmin() ? button("Importar JSON", "import") + button("Usar exemplo", "example") + button("Publicar JSON", "create") + '<a class="button primary" href="' + builderLink() + '">+ Novo workflow</a>' : "")) +
+    (canDevelop() ? button("Importar JSON", "import") + button("Usar exemplo", "example") + button("Publicar JSON", "create") + '<a class="button primary" href="' + builderLink() + '">+ Novo workflow</a>' : "")) +
     '<div class="stats">' + [
       ["Workflows ativos", overview.activeDefinitions], ["Em execução", overview.runs.RUNNING || 0],
       ["Execuções registradas", totalRuns], ["Workers no último minuto", overview.activeWorkers],
@@ -493,11 +505,21 @@ async function workflows(root) {
       empty("Nenhuma execução iniciada nas últimas 24 horas")) +
     panel("Definições", (isAdmin() ? '<div class="deletion-bar row" hidden><label class="check"><input type="checkbox" id="all-archived"> Selecionar arquivadas visíveis</label>' +
       '<span id="selected-count" aria-live="polite"></span><button class="button danger" type="button" data-action="remove-versions" disabled>Excluir selecionadas</button></div>' +
-      '<div id="deletion-progress" role="status"></div><details class="deletion-files" hidden><summary>Exportações recentes</summary><div></div></details>' : "") + '<div id="definitions"></div>',  '<input type="search" id="search" aria-label="Filtrar workflows" placeholder="Filtrar por nome" style="width:auto">') +
+      '<div id="deletion-progress" role="status"></div><details class="deletion-files" hidden><summary>Exportações recentes</summary><div></div></details>' : "") + '<div id="definitions"></div>', '<div class="filters"><select id="environment-filter" aria-label="Filtrar por ambiente"><option value="all">Todos os ambientes</option>' +
+      Object.entries(environmentNames).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join("") +
+      '</select><input type="search" id="search" aria-label="Filtrar workflows" placeholder="Filtrar por nome"></div>') +
     panel("Execuções recentes", runTable(recent.items, "Nenhuma execução registrada"), '<a class="text-link" href="#/runs">Ver execuções</a>');
+  const search = root.querySelector("#search");
+  const filter = root.querySelector("#environment-filter");
+  const production = new Set();
+  for (const d of defs) {
+    if (d.environment === "production" && !production.has(d.name)) {
+      d.current = true;
+      production.add(d.name);
+    }
+  }
   const selected = new Set();
   const jobs = new Map();
-  const filter = root.querySelector("#search");
   const all = root.querySelector("#all-archived");
   let visible = [];
   function refreshSelection() {
@@ -513,10 +535,10 @@ async function workflows(root) {
       box.disabled = !box.checked && count >= 100;
     }
   }
-  function renderDefinitions(query = filter.value) {
+  function renderDefinitions(query = search.value) {
     const selection = all ? { keys: selected, jobs } : null;
-    const data = defs.filter(d => jobs.get(versionKey(d))?.status !== "COMPLETED" && (d.name + " " + (d.description || "")).toLowerCase().includes(query.toLowerCase()));
-    visible = data.filter(d => d.archived && jobs.get(versionKey(d))?.status !== "DELETING");
+    const data = defs.filter(d => (filter.value === "all" || (d.environment || "") === filter.value) && jobs.get(versionKey(d))?.status !== "COMPLETED" && (d.name + " " + (d.description || "")).toLowerCase().includes(query.toLowerCase()));
+    visible = data.filter(d => d.environment !== "production" && d.archived && jobs.get(versionKey(d))?.status !== "DELETING");
     const eligible = new Set(visible.map(versionKey));
     for (const key of selected) if (!eligible.has(key)) selected.delete(key);
     const grouped = new Map([["", []], ...projects.map(project => [project.id, []])]);
@@ -573,7 +595,8 @@ async function workflows(root) {
     renderDefinitions();
   }
   updateJobs(initialJobs);
-  filter.addEventListener("input", () => renderDefinitions());
+  filter.addEventListener("change", () => renderDefinitions());
+  search.addEventListener("input", () => renderDefinitions());
   all?.addEventListener("change", () => {
     selected.clear();
     if (all.checked) for (const d of visible.slice(0, 100)) selected.add(versionKey(d));
@@ -886,18 +909,28 @@ async function workflow(root, name, version) {
   const admin = isAdmin();
   const deleting = v => jobs.some(j => j.name === name && j.version === Number(v) && j.status === "DELETING");
   const pending = deleting(d.version);
+  const production = versionList?.productionVersion || 0;
+  const protectedVersion = d.environment === "production";
+  const editable = admin || (canDevelop() && ["sandbox", "dev"].includes(d.environment));
+  const canPromote = admin && !d.archived && versionList && production !== d.version;
+  const confirmProduction = production ? '<label class="check"><input type="checkbox" required> Confirmo a alteração em produção (v' + production + ')</label>' : "";
   const secondaryActions = button("Exportar JSON", "export") +
-    (versions.length > 1 ? button("Comparar versões", "compare") : "") + (admin ?
+    (versions.length > 1 ? button("Comparar versões", "compare") : "") + (canDevelop() ?
       '<a class="button" href="' + builderLink(d) + '">Editar no construtor</a>' +
-      button("Nova versão JSON", "version") + button("Alterar projeto", "change-project") + button("Simular", "simulate") +
-      '<div class="workflow-danger-actions">' + (pending ? "" : d.archived ? button("Excluir versão", "delete-definition", "danger") :
-        button("Arquivar", "archive", "danger")) + '</div>' : "");
+      button("Nova versão JSON", "version") + writeButton("Alterar projeto", "change-project") + (editable ? button("Simular", "simulate") : "") +
+      (editable && !pending && !protectedVersion && (!d.archived || admin) ? '<div class="workflow-danger-actions">' +
+        (d.archived ? button("Excluir versão", "delete-definition", "danger") : button("Arquivar", "archive", "danger")) + '</div>' : "") : "");
   root.innerHTML = '<header class="workflow-header"><h1>' + escape(d.name) + '</h1><p class="workflow-meta">Versão ' +
-    d.version + ' · ' + badge(pending ? "DELETING" : d.archived ? "ARCHIVED" : "ACTIVE") +
+    d.version + ' · ' + environmentBadge(d.environment, production === d.version) + ' · ' + badge(pending ? "DELETING" : d.archived ? "ARCHIVED" : "ACTIVE") +
     (project ? ' · <a class="text-link" href="' + projectLink(project.id) + '">' + escape(project.name) + '</a>' : ' · Sem projeto') +
     '</p>' + (d.description ? '<p class="workflow-description">' + escape(d.description) + '</p>' : "") +
+    (protectedVersion ? '<p class="protection">Versão protegida contra alteração, arquivamento e exclusão.' +
+      (d.promotedFrom ? ' Promovida da v' + d.promotedFrom + '.' : '') + '</p>' :
+      (production ? '<p class="dim">Os disparos sem versão usam a <a class="text-link" href="' + definitionLink({ name, version: production }) +
+        '">v' + production + ' em produção</a>.</p>' : '')) +
     '<div class="workflow-actions row" role="group" aria-label="Ações do workflow">' +
-    (admin && !d.archived ? button("Iniciar execução", "start", "primary") : "") +
+    (editable && !d.archived ? button("Iniciar execução", "start", "primary") : "") +
+    (canPromote ? button(protectedVersion ? "Restaurar em produção" : "Promover para produção", "promote") : "") +
     '<a class="button" href="' + workflowRunsLink(d.name) + '">Ver execuções</a>' +
     '<details class="workflow-more"><summary class="button">Mais ações</summary>' +
     '<div class="workflow-more-actions">' + secondaryActions + '</div></details></div></header>' +
@@ -906,10 +939,10 @@ async function workflow(root, name, version) {
       '</strong></span><span>Na fila <strong>' + concurrency.queued + '</strong></span></div>',
       writeButton("Alterar limite", "workflow-concurrency")) : "") +
     panel("Etapas", graph(d)) +
-    (versions.length > 1 ? panel("Versões", table(["Versão", "Etapas", "Status"], versions.map(item => [
+    (versions.length > 1 ? panel("Versões", table(["Versão", "Ambiente", "Etapas", "Status"], versions.map(item => [
       item.version === d.version ? '<strong>v' + item.version + '</strong>' :
         '<a href="' + definitionLink({ name, version: item.version }) + '">v' + item.version + '</a>',
-      item.steps, badge(deleting(item.version) ? "DELETING" : item.archived ? "ARCHIVED" : "ACTIVE"),
+      environmentBadge(item.environment, production === item.version), item.steps, badge(deleting(item.version) ? "DELETING" : item.archived ? "ARCHIVED" : "ACTIVE"),
     ]), empty("Nenhuma versão publicada"))) : "") +
     panel("Definição JSON", '<div class="panel-body">' + pre(d) + '</div>');
   const more = root.querySelector(".workflow-more");
@@ -930,17 +963,18 @@ async function workflow(root, name, version) {
     more.open = false;
   });
   action(root, "compare", () => compareVersions(d, versions));
+  action(root, "promote", () => promoteWorkflow(d, production));
   action(root, "workflow-concurrency", async () => {
     const current = await api(concurrencyPath);
     modal("Concorrência de execuções",
-      '<p>O limite vale para os disparos independentes de todas as versões. Execuções pausadas também ocupam uma vaga.</p>' +
-      inputField("limit", "Máximo de execuções simultâneas (0 para ilimitado)", current.limit, 'type="number" min="0" max="10000" required'),
-      "Salvar limite", data => api(concurrencyPath, "PUT", { limit: Number(data.get("limit")) }), route);
+      '<p>Cada ambiente tem o mesmo limite e conta suas vagas separadamente. Execuções pausadas ocupam uma vaga.</p>' +
+      inputField("limit", "Máximo de execuções simultâneas (0 para ilimitado)", current.limit, 'type="number" min="0" max="10000" required') + confirmProduction,
+      "Salvar limite", data => api(concurrencyPath, "PUT", { limit: Number(data.get("limit")), confirmProductionVersion: production }), route);
   });
   action(root, "version", () => editDefinition(d, versionList?.nextVersion));
   action(root, "change-project", () => modal("Alterar projeto",
-    '<label>Projeto<select name="project">' + projectOptions(projects, project?.id) + '</select></label>',
-    "Salvar associação", data => api("/api/workflows/" + segment(name) + "/project", "PUT", { project: data.get("project") }), route));
+    '<label>Projeto<select name="project">' + projectOptions(projects, project?.id) + '</select></label>' + confirmProduction,
+    "Salvar associação", data => api("/api/workflows/" + segment(name) + "/project", "PUT", { project: data.get("project"), confirmProductionVersion: production }), route));
   action(root, "export", () => exportDefinition(d));
   action(root, "simulate", () => {
     let output;
@@ -974,9 +1008,54 @@ async function workflow(root, name, version) {
   }
   action(root, "start", () => {
     let result;
-    modal("Iniciar execução", startFields(), "Iniciar", async data => {
+    modal("Iniciar execução", '<p>' + environmentBadge(d.environment) + ' · ' + escape(target) + '</p>' + startFields(), "Iniciar", async data => {
       result = await api(workflowPath(d, "/start"), "POST", startParameters(data));
     }, () => location.hash = runLink(result.id));
+  });
+}
+
+async function promoteWorkflow(d, current) {
+  const bindings = new Map();
+  function collect(steps) {
+    for (const step of steps) {
+      if (step.extension) {
+        for (const ch of step.extension.channels || [step.extension]) bindings.set(ch.credential, ch);
+      }
+      if (step.loop) collect(step.loop.body);
+    }
+  }
+  const inPlace = !current && !d.environment;
+  if (!inPlace) collect(d.steps);
+  const extensions = bindings.size ? await api("/api/extensions") : [];
+  const fields = [...bindings].map(([credential, ch]) => {
+    const matches = extensions.filter(item => item.environment === "production" &&
+      item.manifest.id === ch.id && item.manifest.version === ch.version);
+    const source = extensions.find(item => item.credential === credential);
+    return '<label>Instalação de produção para ' + escape(source?.name || ch.id) +
+      '<select required name="binding-' + escape(credential) + '"><option value="">' +
+      (matches.length ? "Selecione uma instalação" : "Instale a extensão em produção para continuar") + '</option>' +
+      matches.map(item => '<option value="' + escape(item.credential) + '"' +
+        (item.credential === credential ? " selected" : "") + '>' + escape(item.name) + '</option>').join("") + '</select></label>';
+  }).join("");
+  let result;
+  confirmation({
+    title: "Confirmar promoção para produção?",
+    target: d.name + " · v" + d.version + " · " + environmentNames[d.environment || ""],
+    detail: current ? "Produção atual · v" + current : "Primeira versão protegida",
+    description: (inPlace ? "Esta versão ficará protegida. " : "O motor criará uma versão protegida e manterá a original. ") +
+      "Novos disparos sem versão usarão as integrações de produção. Execuções em andamento e disparos com versão fixa não mudam.",
+    fields: fields + inputField("confirmName", "Digite o nome do workflow para confirmar", "", 'required autocomplete="off"') +
+      '<label class="check"><input type="checkbox" name="tested" required> Confirmo que testei esta versão e conferi as integrações de produção.</label>',
+    confirm: "Confirmar promoção", dismiss: "Cancelar",
+  }, async data => {
+    result = await api(workflowPath(d, "/promote"), "POST", {
+      tested: data.has("tested"), confirmName: data.get("confirmName"), expectedProductionVersion: current,
+      extensionCredentials: Object.fromEntries([...bindings.keys()].map(id => [id, data.get("binding-" + id)])),
+    });
+  }, () => {
+    announce("Versão " + result.version + " protegida em produção.");
+    if (location.hash === definitionLink(result)) return route();
+    location.hash = definitionLink(result);
   });
 }
 
@@ -1050,7 +1129,7 @@ function runTable(items, message, selectionMode) {
   };
   return table(headings, items.map(r => [
     ...(selectionMode ? [checkbox(r)] : []),
-    escape(r.name) + ' <small>v' + r.version + '</small>',
+    escape(r.name) + ' <small>v' + r.version + '</small> ' + environmentBadge(r.environment),
     '<a class="mono" href="' + runLink(r.id) + '">' + escape(r.id.slice(0, 10)) + '</a>',
     badge(r.status), escape(r.correlationId || "—"), date(r.createdAt),
   ]), empty(message));
@@ -1681,7 +1760,7 @@ function renderRun(root, id, r, refresh, toggleLive, live, disconnected) {
       '<div data-run-signals></div><div data-run-io></div>' +
       '<details class="panel run-history" id="run-history"><summary></summary><div class="panel-body" data-run-history></div></details>';
   }
-  root.querySelector("[data-run-info]").innerHTML = head(r.implicit ? r.definition.description : r.definition.name, '<code>' + escape(r.id) + '</code> · ' + badge(r.status),
+  root.querySelector("[data-run-info]").innerHTML = head(r.implicit ? r.definition.description : r.definition.name, '<code>' + escape(r.id) + '</code> · ' + environmentBadge(r.definition.environment) + ' · ' + badge(r.status),
     button("Atualizar", "refresh") + button("Execuções relacionadas", "relations") +
     (["QUEUED", "RUNNING", "PAUSED"].includes(r.status) ?
       '<button class="button" data-action="live" aria-pressed="' + live + '">Atualização automática</button>' : "") +
@@ -1994,7 +2073,7 @@ function triggerModal(existing) {
   modal(existing ? "Editar gatilho" : "Novo gatilho",
     inputField("name", "Nome", value.name, existing ? "required readonly" : "required") +
     inputField("event", "Evento", value.event, "required") + inputField("workflow", "Workflow", value.workflow, "required") +
-    inputField("version", "Versão (0 usa a última ativa)", value.version, 'type="number" min="0" required') +
+    inputField("version", "Versão (0 usa produção ou a última sem classificação)", value.version, 'type="number" min="0" required') +
     '<label class="check"><input type="checkbox" name="enabled"' + (value.enabled ? " checked" : "") + '> Habilitado</label>' +
     jsonField("when", "Condição opcional", value.when || {}, 4),
     "Salvar gatilho", data => api("/api/triggers/" + segment(data.get("name")), "PUT", {
@@ -2098,18 +2177,18 @@ async function events(root) {
   ]);
   root.innerHTML = head("Eventos", "Publique sinais de execução e configure gatilhos de workflow.", writeButton("Publicar evento", "publish", "primary")) +
     panel("Gatilhos", table(["Nome", "Evento", "Workflow", "Estado", "Ações"], triggers.map((t, i) => [
-      escape(t.name), escape(t.event), escape(t.workflow) + (t.version ? " · v" + t.version : " · última ativa"),
+      escape(t.name), escape(t.event), escape(t.workflow) + (t.version ? " · v" + t.version : " · produção ou última sem classificação"),
       t.enabled ? badge("ACTIVE") : "Desabilitado", writeButton("Editar", "edit-" + i) + " " + writeButton("Remover", "delete-" + i, "danger"),
     ]), empty("Nenhum gatilho configurado")), writeButton("+ Novo gatilho", "create")) +
     panel("Webhooks", table(["Nome", "Evento", "Estado", "Ações"], hooks.map((h, i) => [
-      '<strong>' + escape(h.name) + '</strong><br><code>' + escape(h.path) + '</code>', escape(h.event),
+      '<strong>' + escape(h.name) + '</strong><br><code>' + escape(h.path) + '</code>', escape(h.event) + ' ' + environmentBadge(h.environment || "production"),
       h.enabled ? badge("ACTIVE") : "Desabilitado",
       '<div class="row">' + button("Como chamar", "hook-help-" + i) + writeButton("Editar", "hook-edit-" + i) +
         writeButton("Rotacionar chave", "hook-rotate-" + i) +
         writeButton("Remover", "hook-remove-" + i, "danger") + '</div>',
     ]), empty("Nenhum webhook configurado")), writeButton("+ Novo webhook", "hook-new")) +
     panel("Handlers de evento", table(["Nome", "Evento", "Estado", "Ações"], handlers.map((h, i) => [
-      '<strong>' + escape(h.name) + '</strong>', escape(h.event), h.active ? badge("ACTIVE") : "Desabilitado",
+      '<strong>' + escape(h.name) + '</strong>', escape(h.event) + ' ' + environmentBadge(h.environment || "production"), h.active ? badge("ACTIVE") : "Desabilitado",
       '<div class="row">' + writeButton("Editar", "handler-edit-" + i) + writeButton("Remover", "handler-remove-" + i, "danger") + '</div>',
     ]), empty("Nenhum handler cadastrado")), writeButton("+ Novo handler", "handler-new")) +
     panel("Eventos publicados", '<form id="events-filter" class="filters">' +
@@ -2128,10 +2207,11 @@ async function events(root) {
   function hookModal(hook) {
     let output;
     modal(hook ? "Editar webhook" : "Novo webhook", inputField("name", "Nome do webhook", hook?.name, hook ? "required readonly" : "required") +
+      (hook ? environmentBadge(hook.environment || "production") : environmentField("production", true)) +
       inputField("event", "Nome do evento", hook?.event, "required") +
       '<label class="check"><input type="checkbox" name="enabled"' + (!hook || hook.enabled ? " checked" : "") + '> Habilitado</label>',
       "Salvar webhook", async data => {
-        output = await api("/api/webhooks/" + segment(data.get("name")), "PUT", { event: data.get("event"), enabled: data.has("enabled") });
+        output = await api("/api/webhooks/" + segment(data.get("name")), "PUT", { environment: hook ? hook.environment : data.get("environment"), event: data.get("event"), enabled: data.has("enabled") });
       }, async () => {
         await route();
         if (output.secret) showWebhookSecret(output);
@@ -2188,7 +2268,7 @@ async function events(root) {
     dialog.showModal();
   }
   function handlerModal(existing) {
-    const configuration = existing || { name: "", event: "", active: true, condition: "",
+    const configuration = existing || { name: "", environment: "production", event: "", active: true, condition: "",
       actions: [{ action: "start_workflow", start_workflow: { name: "", version: 1, input: {} } }],
     };
     modal(existing ? "Editar handler" : "Novo handler", jsonField("configuration", "Configuração do handler", configuration, 15),
@@ -2219,10 +2299,10 @@ async function events(root) {
       description: "Este webhook deixará de receber eventos e a chave atual perderá a validade.",
     }, () => api(endpoint, "DELETE"), route));
   });
-  action(root, "publish", () => modal("Publicar evento", inputField("name", "Evento", "", "required") +
+  action(root, "publish", () => modal("Publicar evento", environmentField("production", true) + inputField("name", "Evento", "", "required") +
     inputField("correlation", "ID de correlação (opcional)", "", 'maxlength="200"') + jsonField("payload", "Payload JSON", {}),
     "Publicar", data => api("/api/events", "POST", {
-      name: data.get("name"), correlationId: data.get("correlation"), payload: parseJSON(data, "payload"),
+      environment: data.get("environment"), name: data.get("name"), correlationId: data.get("correlation"), payload: parseJSON(data, "payload"),
     }), route));
   for (const [index, t] of triggers.entries()) {
     action(root, "edit-" + index, () => triggerModal(t));
@@ -2234,7 +2314,7 @@ async function events(root) {
   await Promise.all([
     mountPagedSearch(root, "events", "/api/events/search", (target, items) => {
       target.innerHTML = table(["Evento", "Origem", "ID", "Correlação", "Publicado em"], items.map((e, i) => [
-        button(escape(e.name), "event-" + i), eventSources[e.source] || "—",
+        button(escape(e.name), "event-" + i) + ' ' + environmentBadge(e.environment || "production"), eventSources[e.source] || "—",
         '<code>' + escape(e.id) + '</code>', escape(e.correlationId || "—"), date(e.createdAt),
       ]), empty("Nenhum evento encontrado"));
       items.forEach((event, i) => action(target, "event-" + i, () => showEventDetails(event.id)));
@@ -2337,11 +2417,11 @@ async function route() {
     switch (section) {
       case "projects": await projectsView(root, name); break;
       case "workflows":
-        if (name === "new" && (!second || second === "project" && third) && isAdmin()) {
+        if (name === "new" && (!second || second === "project" && third) && canDevelop()) {
           const [projects, extensions] = await Promise.all([api("/api/projects"), api("/api/extensions")]);
           if (third && !projects.some(project => project.id === third)) throw new Error("Projeto não encontrado.");
           if (root.isConnected) showBuilder(root, null, editorUI(extensions), undefined, projects, third || "");
-        } else if (name === "edit" && third && isAdmin()) {
+        } else if (name === "edit" && third && canDevelop()) {
           const [existing, versions, projects, extensions] = await Promise.all([
             api(workflowPath({ name: second, version: third })),
             api("/api/workflows/" + segment(second) + "/versions").catch(() => null),
@@ -2359,7 +2439,7 @@ async function route() {
       case "workers": await (name === "-failures" ? workerFailureView(root, second) : name ? queueDetails(root, name) : workers(root)); break;
       case "events": await events(root); break;
       case "settings": await management(root, name, {
-        api, announce, action, button, writeButton, date, empty, escape, head, inputField, isAdmin, jsonField, modal, confirmation, panel, parseJSON, pre, table, route, localEnabled, replayHeaders,
+        api, announce, action, button, writeButton, date, empty, escape, head, inputField, isAdmin, environmentBadge, environmentField, jsonField, modal, confirmation, panel, parseJSON, pre, table, route, localEnabled, replayHeaders,
       }); break;
     }
   } catch (error) {

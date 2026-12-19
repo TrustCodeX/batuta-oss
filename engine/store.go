@@ -235,11 +235,5 @@ func (s *State) definition(name string, version int, archived bool) (Definition,
 		d, ok := versions[version]
 		return d, ok && (archived || !d.Archived)
 	}
-	var latest Definition
-	for _, d := range versions {
-		if d.Version > latest.Version && (archived || !d.Archived) {
-			latest = d
-		}
-	}
-	return latest, latest.Version > 0
+	return s.definitionIn(name, 0, "", archived)
 }

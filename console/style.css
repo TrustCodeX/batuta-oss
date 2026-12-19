@@ -110,6 +110,10 @@ tbody tr:hover { background: #f9fbfa; }
 td a, .text-link { font-weight: 650; color: var(--accent-dark); text-decoration: underline; text-underline-offset: 3px; }
 .table-foot { border-top: 1px solid var(--line); padding: 10px 16px; justify-content: space-between; }
 .pill { display: inline-block; padding: 4px 8px; border-radius: 5px; background: #edf1ee; color: #384a42; font-size: .78rem; font-weight: 650; white-space: nowrap; }
+.pill.env-production { background: #184e3c; color: white; }
+.pill.env-dev { background: #e8f0ff; color: #224683; }
+.pill.env-sandbox { background: #f2eafd; color: #613499; }
+.protection { color: #17533e; font-weight: 550; }
 .pill.RUNNING, .pill.QUEUED { background: #e9efff; color: #284d91; }
 .pill.COMPLETED, .pill.ACTIVE { background: var(--accent-light); color: #10513d; }
 .pill.WAITING, .pill.PAUSED { background: #fcf1d9; color: #75470f; }

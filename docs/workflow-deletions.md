@@ -2,7 +2,9 @@
 
 ## Português
 
-Na página **Workflows**, filtre pelo nome, marque as versões arquivadas e
+Versões promovidas para produção são protegidas contra exclusão.
+
+Na página **Workflows**, filtre pelo nome ou ambiente, marque as versões arquivadas e
 escolha **Excluir selecionadas**. Confira os nomes e números no diálogo antes
 de confirmar. **Selecionar arquivadas visíveis** seleciona até 100 versões
 do filtro atual. Ao mudar o filtro, a seleção perde as linhas que saíram da
@@ -18,7 +20,9 @@ agendamentos e gatilhos antes de reenviar pedidos protegidos.
 
 ## English
 
-On **Workflows**, filter by name, select archived versions and choose
+Versions promoted to production are protected against deletion.
+
+On **Workflows**, filter by name or environment, select archived versions and choose
 **Excluir selecionadas**. Check the names and versions before confirming.
 Select all applies to up to 100 visible archived versions. Changing the
 filter clears hidden selections. For one archived version you can also
