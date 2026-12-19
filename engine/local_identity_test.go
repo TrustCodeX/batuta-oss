@@ -63,6 +63,21 @@ func TestLocalConsoleAccounts(t *testing.T) {
 	do("GET", "/api/workflows", "", "", viewer, 200)
 	do("GET", "/api/users", "", "", viewer, 403)
 	do("POST", "/api/users", create, origin, viewer, 403)
+	devAccount := `{"username":"dev","password":"` + userPassword + `","role":"developer"}`
+	do("POST", "/api/users", devAccount, origin, admin, 201)
+	dev := login("dev", userPassword, origin, 200).Result().Cookies()[0]
+	wf := "/api/workflows/orders/"
+	do("GET", "/api/users", "", origin, dev, 403)
+	do("PUT", wf+"1", `{"steps":[{"id":"a","type":"NOOP"}]}`, origin, dev, 403)
+	do("PUT", wf+"1", `{"environment":"dev","steps":[{"id":"a","type":"NOOP"}]}`, origin, dev, 201)
+	do("POST", wf+"1/start", "{}", origin, dev, 201)
+	do("POST", wf+"1/promote", firstPromotion, origin, dev, 403)
+	do("POST", wf+"1/promote", firstPromotion, origin, admin, 200)
+	do("POST", wf+"2/start", "{}", origin, dev, 403)
+	do("POST", wf+"2/archive", "", origin, dev, 403)
+	do("POST", wf+"1/archive", "", origin, dev, 204)
+	do("PUT", "/api/metadata/workflow", "{}", origin, dev, 403)
+	do("POST", "/api/workflows/test-step", `{"step":{"id":"a","type":"NOOP"}}`, origin, dev, 403)
 	adminCreate := `{"username":"ops","password":"` + userPassword + `","role":"admin"}`
 	do("POST", "/api/users", adminCreate, origin, viewer, 403)
 	do("PATCH", "/api/users/alice", `{"role":"admin"}`, origin, viewer, 403)

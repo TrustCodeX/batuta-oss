@@ -17,20 +17,24 @@ type stepSample struct {
 }
 
 type stepTestRequest struct {
-	Step      Step         `json:"step"`
-	Name      string       `json:"name"`
-	Version   int          `json:"version"`
-	Input     Object       `json:"input"`
-	Variables Object       `json:"variables"`
-	Sources   []stepSample `json:"sources"`
-	Loop      Object       `json:"loop"`
-	Example   Object       `json:"example"`
-	Dispatch  bool         `json:"dispatch"`
+	Environment string       `json:"environment,omitempty"`
+	Step        Step         `json:"step"`
+	Name        string       `json:"name"`
+	Version     int          `json:"version"`
+	Input       Object       `json:"input"`
+	Variables   Object       `json:"variables"`
+	Sources     []stepSample `json:"sources"`
+	Loop        Object       `json:"loop"`
+	Example     Object       `json:"example"`
+	Dispatch    bool         `json:"dispatch"`
 }
 
 // Validate the selected draft node in isolation. Unrelated, unfinished
 // branches are not part of this request. Placeholders are never executed.
 func (q *stepTestRequest) validate() error {
+	if !validEnvironment(q.Environment) || q.Environment == production {
+		return problem(400, "teste a etapa em dev ou sandbox")
+	}
 	if q.Name == "" {
 		q.Name = "rascunho"
 	}
@@ -81,7 +85,7 @@ func localStep(kind string) bool {
 
 func (q *stepTestRequest) pin(s *State) error {
 	steps := []Step{q.Step}
-	if err := s.pinStepSchemas(steps); err != nil {
+	if err := s.pinStepSchemas(steps, q.Environment); err != nil {
 		return problem(400, err.Error())
 	}
 	q.Step = steps[0]
@@ -93,7 +97,7 @@ func (q *stepTestRequest) prepare(now time.Time) (*Run, *Task, error) {
 	// No automatic repeat, delay, failure workflow or downstream nodes.
 	step.Retries, step.StartDelay, step.Optional = 0, 0, false
 	tmp := emptyState()
-	run := tmp.start(Definition{Name: q.Name, Version: q.Version, Variables: q.Variables, Steps: []Step{step}}, q.Input, "teste", "", "", now)
+	run := tmp.start(Definition{Environment: q.Environment, Name: q.Name, Version: q.Version, Variables: q.Variables, Steps: []Step{step}}, q.Input, "teste", "", "", now)
 	run.Scope = Object{"loop": q.Loop}
 	for i, source := range q.Sources {
 		end := now.Add(time.Duration(i-len(q.Sources)) * time.Nanosecond)
@@ -155,11 +159,14 @@ func (q *stepTestRequest) prepare(now time.Time) (*Run, *Task, error) {
 
 func (a *api) testStep(w http.ResponseWriter, r *http.Request) error {
 	actor := authenticatedPrincipal(r)
-	if actor.Role != "admin" {
+	if actor.Role != "admin" && actor.Role != "developer" {
 		return problem(403, "operação exige acesso administrativo")
 	}
 	var q stepTestRequest
 	if err := decodeBounded(w, r, &q, workflowDefinitionBodyLimit); err != nil {
+		return err
+	}
+	if err := actor.checkDevelopment(q.Environment); err != nil {
 		return err
 	}
 	if err := q.validate(); err != nil {
@@ -203,6 +210,9 @@ func (a *api) testStep(w http.ResponseWriter, r *http.Request) error {
 		run, err = s.replayRunWith(replay, lookup)
 		if err != nil || run != nil {
 			return err
+		}
+		if q.Environment == "" && s.managedWorkflow(q.Name) {
+			return problem(409, "indique o ambiente de teste")
 		}
 		if err := q.pin(s); err != nil {
 			return err

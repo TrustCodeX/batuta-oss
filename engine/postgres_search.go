@@ -75,6 +75,7 @@ func (f *workflowFilter) scope(actor principal) string {
 	return `WITH RECURSIVE visible(id,depth) AS (
  SELECT record_key,0 FROM batuta_record WHERE bucket='runs'
  AND coalesce(payload->>'implicit','false') <> 'true'
+ AND coalesce(payload#>>'{definition,environment}', 'production') = 'production'
  AND payload#>>'{definition,name}' = ANY(` + f.bind(names) + `::text[])
  UNION ALL
  SELECT r.record_key,v.depth+1 FROM visible v JOIN batuta_record r

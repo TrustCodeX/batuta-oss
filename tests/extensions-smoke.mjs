@@ -26,7 +26,7 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));
-  credential = await api("POST", "worker-credentials", { name, grants: [{ queue: name }] });
+  credential = await api("POST", "worker-credentials", { name, environment: "dev", grants: [{ queue: name }] });
   const exchange = payload => api("POST", "worker/extension", payload, credential.token);
   await exchange({ op: "register", manifest: {
     name: "Chat", id: "chat", version: "1.0.0",
@@ -35,7 +35,7 @@ try {
       { id: "send", label: "Enviar mensagem", queue: name, type: "WORKER", fields: [{ key: "text", label: "Mensagem", required: true }] },
     ],
   } });
-  second = await api("POST", "worker-credentials", { name: name + "-second", grants: [{ queue: name }] });
+  second = await api("POST", "worker-credentials", { name: name + "-second", environment: "dev", grants: [{ queue: name }] });
   const other = payload => api("POST", "worker/extension", payload, second.token);
   await other({ op: "register", manifest: {
     name: "Other", id: "other", version: "2.0.0",

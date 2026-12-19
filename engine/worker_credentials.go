@@ -19,14 +19,15 @@ type workerQueueGrant struct {
 }
 
 type workerCredentialInfo struct {
-	ID        string             `json:"id"`
-	Name      string             `json:"name"`
-	Grants    []workerQueueGrant `json:"grants"`
-	CreatedAt time.Time          `json:"createdAt"`
-	CreatedBy string             `json:"createdBy"`
-	ExpiresAt time.Time          `json:"expiresAt"`
-	RevokedAt *time.Time         `json:"revokedAt,omitempty"`
-	RevokedBy string             `json:"revokedBy,omitempty"`
+	Environment string             `json:"environment,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Grants      []workerQueueGrant `json:"grants"`
+	CreatedAt   time.Time          `json:"createdAt"`
+	CreatedBy   string             `json:"createdBy"`
+	ExpiresAt   time.Time          `json:"expiresAt"`
+	RevokedAt   *time.Time         `json:"revokedAt,omitempty"`
+	RevokedBy   string             `json:"revokedBy,omitempty"`
 }
 
 type workerCredential struct {
@@ -149,12 +150,16 @@ func (a *api) getWorkerCredential(w http.ResponseWriter, r *http.Request) error 
 
 func (a *api) createWorkerCredential(w http.ResponseWriter, r *http.Request) error {
 	var request struct {
+		Environment   string             `json:"environment"`
 		Name          string             `json:"name"`
 		Grants        []workerQueueGrant `json:"grants"`
 		ExpiresInDays *int               `json:"expiresInDays"`
 	}
 	if err := decode(w, r, &request); err != nil {
 		return err
+	}
+	if !validEnvironment(request.Environment) {
+		return problem(400, "ambiente de credencial inválido")
 	}
 	if !validName.MatchString(request.Name) || len(request.Grants) == 0 || len(request.Grants) > maxWorkerGrants {
 		return problem(400, "informe um nome e entre 1 e 64 permissões de fila")
@@ -179,7 +184,7 @@ func (a *api) createWorkerCredential(w http.ResponseWriter, r *http.Request) err
 	id := newID()
 	secret := workerTokenPrefix + id + "." + secretID()
 	now := time.Now().UTC()
-	info := workerCredentialInfo{ID: id, Name: request.Name, Grants: request.Grants, CreatedAt: now, CreatedBy: authenticatedPrincipal(r).actorLabel(), ExpiresAt: now.Add(ttl)}
+	info := workerCredentialInfo{Environment: request.Environment, ID: id, Name: request.Name, Grants: request.Grants, CreatedAt: now, CreatedBy: authenticatedPrincipal(r).actorLabel(), ExpiresAt: now.Add(ttl)}
 	if err := a.store.updateExecution(func(s *State) error {
 		for _, credential := range s.WorkerCredentials {
 			if credential.Name == request.Name && credential.RevokedAt == nil && now.Before(credential.ExpiresAt) {

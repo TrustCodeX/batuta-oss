@@ -86,7 +86,8 @@ func (s *State) assignProject(actor principal, workflow, project string) error {
 
 func (a *api) putWorkflowProject(w http.ResponseWriter, r *http.Request) error {
 	var value struct {
-		Project *string `json:"project"`
+		ConfirmProductionVersion int     `json:"confirmProductionVersion,omitempty"`
+		Project                  *string `json:"project"`
 	}
 	if err := decode(w, r, &value); err != nil {
 		return err
@@ -98,6 +99,9 @@ func (a *api) putWorkflowProject(w http.ResponseWriter, r *http.Request) error {
 	if err := a.store.update(func(s *State) error {
 		if len(s.Definitions[name]) == 0 {
 			return problem(404, "workflow não encontrado")
+		}
+		if s.productionVersion(name) != value.ConfirmProductionVersion {
+			return problem(409, "confirme a versão atual de produção para alterar o projeto")
 		}
 		return s.assignProject(authenticatedPrincipal(r), name, *value.Project)
 	}); err != nil {

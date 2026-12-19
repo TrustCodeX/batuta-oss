@@ -72,7 +72,10 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		if request.Workflow != nil {
 			definition, err = importConductor(*request.Workflow, s.TaskDefinitions)
 			if err == nil {
-				err = s.pinDefinition(&definition)
+				if s.managedWorkflow(definition.Name) {
+					return problem(409, "workflow com ambientes exige uma versão publicada")
+				}
+				err = s.preparePublication(&definition)
 			}
 			if err != nil {
 				return problem(400, err.Error())
@@ -83,7 +86,7 @@ func (a *api) compatibleStart(actor principal, request compatibleStartRequest) (
 		} else {
 			var ok bool
 			definition, ok = s.definition(request.Name, request.Version, false)
-			if !ok {
+			if !ok || !actor.allowsDefinition(definition) {
 				return problem(404, "workflow ativo não encontrado")
 			}
 		}
@@ -253,10 +256,13 @@ func (a *api) conductorDefinitions(w http.ResponseWriter, r *http.Request) error
 			}
 			d, err := importConductor(source, s.TaskDefinitions)
 			if err == nil {
-				err = s.pinDefinition(&d)
+				err = s.preparePublication(&d)
 			}
 			if err != nil {
 				return problem(400, err.Error())
+			}
+			if existing, ok := s.Definitions[d.Name][d.Version]; ok && (existing.Environment != "" || d.Environment != "") {
+				return problem(409, "versão protegida contra sobrescrita. Crie outra versão")
 			}
 			if s.DeletedDefinitions[d.Name][d.Version] {
 				return problem(409, "versão excluída. Crie outra versão")
@@ -266,6 +272,14 @@ func (a *api) conductorDefinitions(w http.ResponseWriter, r *http.Request) error
 			}
 			if s.Conductor[d.Name] == nil {
 				s.Conductor[d.Name] = map[int]json.RawMessage{}
+			}
+			if d.Environment != source.Environment {
+				var metadata map[string]json.RawMessage
+				if err := json.Unmarshal(item, &metadata); err != nil {
+					return err
+				}
+				metadata["environment"], _ = json.Marshal(d.Environment)
+				item, _ = json.Marshal(metadata)
 			}
 			s.Definitions[d.Name][d.Version], s.Conductor[d.Name][d.Version] = d, item
 			s.audit(authenticatedPrincipal(r), "workflow.import", "workflow", fmt.Sprintf("%s/%d", d.Name, d.Version), "")

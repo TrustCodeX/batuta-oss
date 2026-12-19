@@ -9,12 +9,13 @@ import (
 )
 
 type EventHandler struct {
-	Name      string        `json:"name"`
-	Event     string        `json:"event"`
-	Active    bool          `json:"active"`
-	Condition string        `json:"condition,omitempty"`
-	Evaluator string        `json:"evaluatorType,omitempty"`
-	Actions   []EventAction `json:"actions"`
+	Environment string        `json:"environment,omitempty"`
+	Name        string        `json:"name"`
+	Event       string        `json:"event"`
+	Active      bool          `json:"active"`
+	Condition   string        `json:"condition,omitempty"`
+	Evaluator   string        `json:"evaluatorType,omitempty"`
+	Actions     []EventAction `json:"actions"`
 }
 
 type EventAction struct {
@@ -54,7 +55,7 @@ func (a *api) eventHandlers(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &handler); err != nil {
 		return err
 	}
-	if !validName.MatchString(handler.Name) || !validEventName.MatchString(handler.Event) ||
+	if !validEnvironment(handler.Environment) || !validName.MatchString(handler.Name) || !validEventName.MatchString(handler.Event) ||
 		len(handler.Actions) < 1 || len(handler.Actions) > 20 || len(handler.Condition) > expressionLimit ||
 		(handler.Evaluator != "" && handler.Evaluator != "javascript") {
 		return problem(400, "handler de evento inválido")
@@ -101,7 +102,7 @@ func (a *api) eventExecutions(w http.ResponseWriter, r *http.Request) error {
 func (s *State) applyEventHandlers(event Event, origin *Run, now time.Time) {
 	var handlers []EventHandler
 	for _, handler := range s.EventHandlers {
-		if !handler.Active {
+		if !handler.Active || integrationEnvironment(handler.Environment) != integrationEnvironment(event.Environment) {
 			continue
 		}
 		if handler.Event == event.Name || handler.Event == "conductor:"+event.Name ||
@@ -147,7 +148,7 @@ func (s *State) applyEventAction(action EventAction, payload Object, event Event
 		config := resolve(action.Start, payload).(Object)
 		name, _ := config["name"].(string)
 		version, _ := asNumber(config["version"])
-		d, ok := s.definition(name, int(version), false)
+		d, ok := s.definitionIn(name, int(version), event.Environment, false)
 		if !ok || origin != nil && !s.allowedChild(origin, d) {
 			return "", fmt.Errorf("workflow %q não pode ser iniciado pelo evento", name)
 		}
@@ -191,7 +192,7 @@ func (s *State) applyEventAction(action EventAction, payload Object, event Event
 			_, _, step = s.findTask(task.ID)
 		}
 	}
-	if task == nil || run == nil || (runID != "" && runID != run.ID) {
+	if task == nil || run == nil || integrationEnvironment(run.Definition.Environment) != integrationEnvironment(event.Environment) || (runID != "" && runID != run.ID) {
 		return "", fmt.Errorf("tarefa alvo não encontrada")
 	}
 	output, _ := values["output"].(Object)

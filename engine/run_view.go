@@ -83,7 +83,7 @@ func summarizeAttempt(t *Task) attemptSummary {
 }
 
 func graphDefinition(d Definition) Definition {
-	view := Definition{Name: d.Name, Version: d.Version, Description: d.Description, Layout: d.Layout,
+	view := Definition{Name: d.Name, Environment: d.Environment, Version: d.Version, Description: d.Description, Layout: d.Layout,
 		Restartable: d.Restartable, Steps: make([]Step, len(d.Steps))}
 	for i, step := range d.Steps {
 		node := Step{ID: step.ID, Type: step.Type, Extension: step.Extension, Queue: step.Queue, Signal: step.Signal, Event: step.Event,

@@ -7,6 +7,7 @@ import (
 )
 
 type eventSummary struct {
+	Environment string    `json:"environment,omitempty"`
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Source      string    `json:"source,omitempty"`
@@ -38,7 +39,7 @@ func (a *api) searchEvents(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 			items = append(items, eventSummary{
-				ID: event.ID, Name: event.Name, Source: event.Source,
+				Environment: event.Environment, ID: event.ID, Name: event.Name, Source: event.Source,
 				Correlation: event.Correlation, Origin: event.Origin, Created: event.Created,
 			})
 		}

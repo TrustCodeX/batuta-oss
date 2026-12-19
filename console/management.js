@@ -53,8 +53,8 @@ export async function management(root, tab, ui) {
   if (active === "extensions") {
     const items = await api("/api/extensions");
     view.innerHTML = panel("Extensões instaladas", table(["Extensão", "Credencial", "Ações", "Último contato", "Estado"],
-      items.map(({ manifest, name, online, seen }) => [
-        escape(manifest.name + " · " + manifest.version), escape(name),
+      items.map(({ manifest, name, online, seen, environment }) => [
+        escape(manifest.name + " · " + manifest.version) + ' ' + ui.environmentBadge(environment), escape(name),
         manifest.actions.map(a => escape(a.label)).join("<br>"), date(seen), online ? "Conectada" : "Sem contato",
       ]), empty("Nenhuma extensão registrada")),
       '<a class="button" href="#/settings/credentials">Gerenciar credenciais</a>');
@@ -117,7 +117,7 @@ export async function management(root, tab, ui) {
       const form = modal(existing ? "Editar agendamento" : "Novo agendamento",
         '<div class="split">' + inputField("name", "Nome", schedule.name, existing ? "required readonly" : "required") +
         inputField("workflow", "Workflow", schedule.workflow, "required") +
-        inputField("version", "Versão (0 usa a última)", schedule.version ?? 0, 'type="number" min="0" required') +
+        inputField("version", "Versão (0 usa produção ou a última sem classificação)", schedule.version ?? 0, 'type="number" min="0" required') +
         inputField("cron", "Expressão cron", primary?.cronExpression || schedule.cron, "required") +
         inputField("timezone", "Fuso horário IANA", primary?.zoneId || schedule.timezone, "required") + '</div>' +
         '<details><summary>Janela e regras adicionais</summary><div class="stack">' +
@@ -250,7 +250,7 @@ async function showLocalUsers(view, ui) {
   if (!view.isConnected) return;
   const rows = users.map((user, index) => [
     escape(user.username),
-    user.role === "admin" ? "Administrador" : "Consulta",
+    user.role === "admin" ? "Administrador" : user.role === "developer" ? "Desenvolvedor" : "Consulta",
     user.disabled ? "Desativado" : "Ativo",
     '<div class="row">' + button("Redefinir senha", "password-" + index) +
       (user.username === "admin" ? "" : button("Alterar papel", "role-" + index) +
@@ -265,6 +265,7 @@ async function showLocalUsers(view, ui) {
   };
   const roleField = (role = "viewer") => '<label>Papel<select name="role">' +
     '<option value="viewer"' + (role === "viewer" ? " selected" : "") + '>Consulta</option>' +
+    '<option value="developer"' + (role === "developer" ? " selected" : "") + '>Desenvolvedor</option>' +
     '<option value="admin"' + (role === "admin" ? " selected" : "") + '>Administrador</option>' +
     '</select></label>';
   action(view, "new-user", () => modal("Novo usuário",
@@ -328,12 +329,12 @@ async function showCredentials(view, ui) {
   function create() {
     let issued;
     modal("Nova credencial de worker",
-      inputField("name", "Nome da credencial", "", "required") +
+      inputField("name", "Nome da credencial", "", "required") + ui.environmentField("dev", true) +
       inputField("queue", "Fila", "", "required") +
       inputField("domain", "Domínio da fila (opcional)") +
       inputField("days", "Validade em dias", 90, 'type="number" min="1" max="365" required'),
       "Gerar token", async data => {
-        issued = await api(endpoint, "POST", { name: data.get("name").trim(), expiresInDays: Number(data.get("days")),
+        issued = await api(endpoint, "POST", { environment: data.get("environment"), name: data.get("name").trim(), expiresInDays: Number(data.get("days")),
           grants: [{ queue: data.get("queue").trim(), domain: data.get("domain").trim() }] });
       }, () => {
         reveal(issued);
@@ -352,7 +353,7 @@ async function showCredentials(view, ui) {
     const rows = result.items.map((item, index) => {
       const state = item.revokedAt ? "Revogada" : Date.parse(item.expiresAt) <= Date.now() ? "Expirada" : "Ativa";
       return [
-        '<strong>' + escape(item.name) + '</strong><br><small>' + escape(item.id.slice(0, 8)) + '</small>',
+        '<strong>' + escape(item.name) + '</strong><br><small>' + escape(item.id.slice(0, 8)) + '</small> ' + ui.environmentBadge(item.environment || "production"),
         item.grants.map(grant => '<code>' + escape(grant.queue + (grant.domain ? " / " + grant.domain : "")) + '</code>').join("<br>"),
         date(item.expiresAt), state,
         state === "Ativa" ? button("Revogar", "revoke-" + index, "danger") : "",
@@ -481,7 +482,7 @@ async function showSettings(view, ui) {
       inputField("workflow", "Workflow", "", "required") +
       inputField("step", "ID da etapa", "", "required") +
       '<label>Credencial do worker<select name="credential" required><option value="">Selecione…</option>' +
-      credentials.map(c => '<option value="' + escape(c.id) + '">' + escape(c.name) + '</option>').join("") + '</select></label>';
+      credentials.map(c => '<option value="' + escape(c.id) + '">' + escape(c.name + " · " + (c.environment || "production")) + '</option>').join("") + '</select></label>';
     const form = modal(title, fields +
       inputField("value", item ? "Novo valor" : "Valor", item?.value || "", secret ?
         'type="password" autocomplete="new-password" required' : "required") +
@@ -498,13 +499,13 @@ async function showSettings(view, ui) {
     const rows = items.map((v, i) => {
       const c = credentials.find(c => c.id === v.credential);
       return [escape(v.name), v.kind === "secret" ? "Secret" : "Variável", escape(v.workflow + " / " + v.step),
-        escape(c?.name || "Inativa"), v.kind === "secret" ? "••••••" : escape(v.value), date(v.updatedAt),
+        escape(c?.name || "Inativa") + (c ? " " + ui.environmentBadge(c.environment || "production") : ""), v.kind === "secret" ? "••••••" : escape(v.value), date(v.updatedAt),
         (c && (secretsEnabled || v.kind === "env") ? button("Alterar", "edit-" + i) : "") + button("Excluir", "delete-" + i, "danger")];
     });
     view.innerHTML = panel("Variáveis e secrets",
       (!credentials.length ? '<p><a href="#/settings/credentials">Crie uma credencial de worker</a> para adicionar valores.</p>' : "") +
       (!secretsEnabled ? '<p>Configure BATUTA_SETTINGS_KEY no motor para habilitar secrets.</p>' : "") +
-      '<p>O acesso vale para todas as versões do workflow com o mesmo ID de etapa. Variáveis ficam visíveis para administradores.</p>' +
+      '<p>O acesso vale para versões do workflow com o mesmo ID de etapa no ambiente da credencial. Variáveis ficam visíveis para administradores.</p>' +
       table(["Nome", "Tipo", "Workflow / etapa", "Credencial", "Valor", "Atualização", "Ações"], rows, empty("Nenhum valor cadastrado")),
       credentials.length ? '<div class="row">' + button("+ Variável", "env") +
         (secretsEnabled ? button("+ Secret", "secret", "primary") : "") + '</div>' : "");

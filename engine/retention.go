@@ -351,6 +351,9 @@ func (a *api) deleteDefinition(w http.ResponseWriter, r *http.Request) error {
 		if !ok {
 			return problem(404, "workflow não encontrado")
 		}
+		if definition.Environment == production {
+			return protectedWorkflow()
+		}
 		if !definition.Archived {
 			return problem(409, "arquive a versão do workflow antes de excluir")
 		}

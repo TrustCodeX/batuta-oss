@@ -38,6 +38,9 @@ func (a *api) dryRun(w http.ResponseWriter, r *http.Request) error {
 	// This model has its own runtime state, and HTTP calls are supplied by mocks.
 	var definition Definition
 	if request.WorkflowDef != nil {
+		if r.PathValue("name") != "" {
+			return problem(400, "use a rota de teste do Conductor para definições inline")
+		}
 		definition, err = importConductor(*request.WorkflowDef, temporary.TaskDefinitions)
 		if err == nil {
 			err = temporary.pinDefinition(&definition)
@@ -58,6 +61,9 @@ func (a *api) dryRun(w http.ResponseWriter, r *http.Request) error {
 		if definition, ok = temporary.definition(name, version, true); !ok {
 			return problem(404, "definição não encontrada")
 		}
+	}
+	if err := authenticatedPrincipal(r).checkDevelopment(definition.Environment); err != nil {
+		return err
 	}
 	input := request.Input
 	if input == nil {

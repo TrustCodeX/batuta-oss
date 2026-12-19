@@ -34,6 +34,13 @@ func (r *Run) admit(now time.Time) {
 	r.note(now, "Execução iniciada")
 }
 
+func (r *Run) concurrencyKey() string {
+	if env := integrationEnvironment(r.Definition.Environment); env != production {
+		return r.Definition.Name + "@" + env
+	}
+	return r.Definition.Name
+}
+
 func occupiesWorkflowSlot(run *Run) bool {
 	return run.Parent == "" && (run.Status == "RUNNING" || run.Status == "PAUSED")
 }
@@ -45,7 +52,7 @@ func (s *State) admitRun(run *Run, now time.Time) {
 	limit := s.WorkflowConcurrency[name].Limit
 	active := 0
 	for _, other := range s.Runs {
-		if other.Definition.Name != name {
+		if other.concurrencyKey() != run.concurrencyKey() {
 			continue
 		}
 		if other.Status == "QUEUED" && other.AdmissionOrder < run.AdmissionOrder {
@@ -70,7 +77,7 @@ func (s *State) admissionQueue() ([]*Run, map[string]int) {
 	for _, run := range s.Runs {
 		if occupiesWorkflowSlot(run) {
 			if s.WorkflowConcurrency[run.Definition.Name].Limit > 0 {
-				active[run.Definition.Name]++
+				active[run.concurrencyKey()]++
 			}
 		} else if run.Status == "QUEUED" {
 			queued = append(queued, run)
@@ -83,7 +90,7 @@ func (s *State) hasAdmissionCapacity() bool {
 	queued, active := s.admissionQueue()
 	for _, run := range queued {
 		name := run.Definition.Name
-		if limit := s.WorkflowConcurrency[name].Limit; limit == 0 || active[name] < limit {
+		if limit := s.WorkflowConcurrency[name].Limit; limit == 0 || active[run.concurrencyKey()] < limit {
 			return true
 		}
 	}
@@ -104,9 +111,9 @@ func (s *State) queuedAdmissions() []*Run {
 	ready := queued[:0]
 	for _, run := range queued {
 		name := run.Definition.Name
-		if limit := s.WorkflowConcurrency[name].Limit; limit == 0 || active[name] < limit {
+		if limit := s.WorkflowConcurrency[name].Limit; limit == 0 || active[run.concurrencyKey()] < limit {
 			ready = append(ready, run)
-			active[name]++
+			active[run.concurrencyKey()]++
 		}
 	}
 	sort.SliceStable(ready, func(i, j int) bool {
@@ -142,7 +149,8 @@ func (a *api) getWorkflowConcurrency(w http.ResponseWriter, r *http.Request) err
 
 func (a *api) putWorkflowConcurrency(w http.ResponseWriter, r *http.Request) error {
 	var request struct {
-		Limit *int `json:"limit"`
+		ConfirmProductionVersion int  `json:"confirmProductionVersion,omitempty"`
+		Limit                    *int `json:"limit"`
 	}
 	if err := decode(w, r, &request); err != nil {
 		return err
@@ -155,6 +163,9 @@ func (a *api) putWorkflowConcurrency(w http.ResponseWriter, r *http.Request) err
 	err := a.store.update(func(s *State) error {
 		if len(s.Definitions[name]) == 0 {
 			return problem(404, "workflow não encontrado")
+		}
+		if s.productionVersion(name) != request.ConfirmProductionVersion {
+			return problem(409, "confirme a versão atual de produção para alterar a concorrência")
 		}
 		policy := s.WorkflowConcurrency[name]
 		if policy.Limit != *request.Limit {

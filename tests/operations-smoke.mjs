@@ -74,6 +74,7 @@ try {
   }
   await page.getByLabel("Nome", { exact: true }).fill(name);
   await page.getByLabel("Workflow", { exact: true }).fill(name);
+  await page.getByLabel("Versão (0 usa produção").fill("2");
   await page.getByRole("button", { name: "Salvar agendamento" }).click();
   const scheduleRow = page.getByRole("row").filter({ hasText: name });
   await scheduleRow.getByRole("button", { name: "Executar", exact: true }).click();

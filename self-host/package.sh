@@ -17,7 +17,7 @@ trap 'rm -rf "$package"' EXIT
 bundle="batuta-self-host-$version"
 mkdir -p "$destination" "$package/$bundle"
 install -m 755 "$root/self-host/init.sh" "$package/$bundle/init.sh"
-install -m 644 "$root/self-host/README.md" "$root/examples/worker.py" "$package/$bundle/"
+install -m 644 "$root/self-host/README.md" "$root/docs/workflow-environments.md" "$root/examples/worker.py" "$package/$bundle/"
 for notice in LICENSE NOTICE; do
   if [[ -f $root/$notice ]]; then
     install -m 644 "$root/$notice" "$package/$bundle/"

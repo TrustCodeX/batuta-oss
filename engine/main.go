@@ -96,35 +96,11 @@ func main() {
 	if store.payloadDir == "" && store.path != "" {
 		store.payloadDir = filepath.Join(filepath.Dir(store.path), "payloads")
 	}
-	executor, err := newHTTPExecutor(os.Getenv("BATUTA_HTTP_ORIGINS"))
+	integrations, err := openIntegrations()
 	if err != nil {
 		log.Fatal(err)
 	}
-	executor.credentials, err = newInfisicalHTTP(
-		os.Getenv("BATUTA_INFISICAL_URL"), os.Getenv("BATUTA_INFISICAL_TOKEN"),
-		os.Getenv("BATUTA_HTTP_CREDENTIALS"), executor.client,
-	)
-	if err != nil {
-		log.Fatal(err)
-	}
-	bridge, err := openEventBridge(natsConfig{
-		URL: os.Getenv("BATUTA_NATS_URL"), Creds: os.Getenv("BATUTA_NATS_CREDS"),
-		SubscribeStream: os.Getenv("BATUTA_NATS_INGRESS_STREAM"), Durable: os.Getenv("BATUTA_NATS_DURABLE"),
-		PublishSubjects: os.Getenv("BATUTA_NATS_PUBLISH_SUBJECTS"), PublishStream: os.Getenv("BATUTA_NATS_PUBLISH_STREAM"),
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	if bridge != nil {
-		defer bridge.close()
-	}
-	kafka, kafkaInput, err := kafkaFromEnv()
-	if err != nil {
-		log.Fatal(err)
-	}
-	if kafka != nil {
-		defer kafka.client.Close()
-	}
+	defer integrations.close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	store.identity, err = openConsoleOIDCFromEnv(ctx)
@@ -144,18 +120,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	outboundDone := make(chan struct{})
-	natsDone := make(chan struct{})
-	kafkaDone := make(chan struct{})
-	kafkaInputDone := make(chan struct{})
-	go func() { defer close(outboundDone); runSystemWork(ctx, store, "HTTP", executor.execute) }()
-	go func() { defer close(natsDone); runSystemWork(ctx, store, "NATS_PUBLISH", bridge.publishTask) }()
-	go func() { defer close(kafkaDone); runSystemWork(ctx, store, "KAFKA_PUBLISH", kafka.publishTask) }()
-	go func() { defer close(kafkaInputDone); kafkaInput.consume(ctx, store) }()
-	if bridge != nil {
-		if err := bridge.subscribe(ctx, store); err != nil {
-			log.Fatal(err)
-		}
+	waitIntegrations, err := integrations.start(ctx, store)
+	if err != nil {
+		log.Fatal(err)
 	}
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -208,9 +175,6 @@ func main() {
 	<-shutdownDone
 	<-retentionDone
 	<-notificationsDone
-	<-outboundDone
-	<-natsDone
-	<-kafkaDone
-	<-kafkaInputDone
+	waitIntegrations()
 	<-rpcDone
 }

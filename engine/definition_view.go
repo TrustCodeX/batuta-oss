@@ -8,10 +8,12 @@ import (
 )
 
 type definitionVersion struct {
-	Version     int    `json:"version"`
-	Description string `json:"description,omitempty"`
-	Archived    bool   `json:"archived"`
-	Steps       int    `json:"steps"`
+	Environment  string `json:"environment,omitempty"`
+	PromotedFrom int    `json:"promotedFrom,omitempty"`
+	Version      int    `json:"version"`
+	Description  string `json:"description,omitempty"`
+	Archived     bool   `json:"archived"`
+	Steps        int    `json:"steps"`
 }
 
 type workflowChange struct {
@@ -31,14 +33,10 @@ func (a *api) workflowVersions(w http.ResponseWriter, r *http.Request) error {
 		}
 		items := make([]definitionVersion, 0, len(versions))
 		for _, d := range versions {
-			items = append(items, definitionVersion{Version: d.Version, Description: d.Description, Archived: d.Archived, Steps: len(d.Steps)})
+			items = append(items, definitionVersion{Environment: d.Environment, PromotedFrom: d.PromotedFrom, Version: d.Version, Description: d.Description, Archived: d.Archived, Steps: len(d.Steps)})
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].Version > items[j].Version })
-		next := items[0].Version + 1
-		for version := range s.DeletedDefinitions[name] {
-			next = max(next, version+1)
-		}
-		return Object{"name": name, "items": items, "nextVersion": next}
+		return Object{"name": name, "items": items, "nextVersion": s.nextWorkflowVersion(name), "productionVersion": s.productionVersion(name)}
 	})
 }
 
@@ -183,11 +181,11 @@ func (a *api) validateWorkflow(w http.ResponseWriter, r *http.Request) error {
 	var exists bool
 	warnings := []string{}
 	err := a.store.readValidation(r.Context(), func(s *State) {
-		pinErr = s.pinDefinition(&d)
+		pinErr = s.preparePublication(&d)
 		_, exists = s.definition(d.Name, d.Version, true)
 		for _, step := range d.Steps {
 			if (step.Type == "SUB_WORKFLOW" || step.Type == "START_WORKFLOW") && step.Workflow != "" {
-				if _, found := s.definition(step.Workflow, step.Version, false); !found {
+				if _, found := s.definitionIn(step.Workflow, step.Version, d.Environment, false); !found {
 					warnings = append(warnings, "Subworkflow ainda indisponível para "+step.ID+": "+step.Workflow)
 				}
 			}

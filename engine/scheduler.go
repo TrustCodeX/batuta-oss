@@ -103,7 +103,7 @@ func (s *State) nextActiveRun(run *Run, now time.Time) bool {
 func (s *State) matchingEvent(run *Run, task *Task, step Step) Event {
 	var match Event
 	for _, event := range s.Events {
-		if event.Name != step.Event || event.Correlation != run.Correlation || event.Created.Before(task.Created) {
+		if integrationEnvironment(event.Environment) != integrationEnvironment(run.Definition.Environment) || event.Name != step.Event || event.Correlation != run.Correlation || event.Created.Before(task.Created) {
 			continue
 		}
 		if match.ID == "" || event.Created.Before(match.Created) || (event.Created.Equal(match.Created) && event.ID < match.ID) {

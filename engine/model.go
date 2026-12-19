@@ -83,6 +83,8 @@ type NodePosition struct {
 }
 
 type Definition struct {
+	Environment     string                  `json:"environment,omitempty"`
+	PromotedFrom    int                     `json:"promotedFrom,omitempty"`
 	Layout          map[string]NodePosition `json:"layout,omitempty"`
 	InputSchema     *SchemaSpec             `json:"inputSchema,omitempty"`
 	OutputSchema    *SchemaSpec             `json:"outputSchema,omitempty"`
@@ -179,6 +181,7 @@ type Worker struct {
 }
 
 type Event struct {
+	Environment string    `json:"environment,omitempty"`
 	Source      string    `json:"source,omitempty"`
 	Origin      string    `json:"originRunId,omitempty"`
 	ID          string    `json:"id"`
@@ -387,7 +390,7 @@ func taskContext(t *Task) Object {
 
 func (r *Run) workflowContext() Object {
 	return Object{"input": r.Input, "id": r.ID, "workflowId": r.ID, "correlationId": r.Correlation,
-		"variables": r.Variables, "version": r.Definition.Version, "name": r.Definition.Name}
+		"environment": integrationEnvironment(r.Definition.Environment), "variables": r.Variables, "version": r.Definition.Version, "name": r.Definition.Name}
 }
 
 // Resolve a single reference without copying every attempted task into the context.

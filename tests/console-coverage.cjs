@@ -11,7 +11,7 @@ async function summarize() {
   const modules = new Set(fs.readdirSync(root).filter(f => f.endsWith(".js")));
   const seen = new Set();
   const files = fs.readdirSync(dir).filter(f => f.endsWith(".json"));
-  assert.equal(files.length,9,"Incomplete browser suite");
+  assert.equal(files.length,10,"Incomplete browser suite");
   for (const file of files) {
     for (const row of JSON.parse(fs.readFileSync(path.join(dir,file),"utf8"))) {
       const name = path.basename(new URL(row.url).pathname);

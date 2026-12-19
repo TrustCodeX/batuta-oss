@@ -22,12 +22,11 @@ umask 077
 docker compose up --build -d
 ```
 
-Abra [o console local](http://127.0.0.1:14914) e entre com `BATUTA_ADMIN_TOKEN`. Use **Novo workflow** para editar o grafo ou **Usar exemplo** para publicar um fluxo com worker e aprovação. Inicie o exemplo com `{"pedido":"B42"}` e rode o worker em outro terminal.
+Abra [o console local](http://127.0.0.1:14914) e entre com `BATUTA_ADMIN_TOKEN`. Use **Novo workflow** para editar o grafo ou **Usar exemplo** para publicar um fluxo com worker e aprovação. O console inicia em **Desenvolvimento**. Em **Configuração → Credenciais de workers**, emita uma credencial de desenvolvimento para a fila `estoque` com domínio vazio. Inicie o exemplo com `{"pedido":"B42"}`. Em outro terminal, execute o comando abaixo e cole essa credencial quando o terminal aguardar a entrada.
 
 ```sh
-set -a
-. ./.env
-set +a
+read -r -s BATUTA_WORKER_TOKEN
+export BATUTA_WORKER_TOKEN
 BATUTA_URL=http://127.0.0.1:14914 python3 examples/worker.py
 ```
 
@@ -57,7 +56,13 @@ O nó **Escolher um caminho** (`SWITCH`) mostra uma saída por caso e uma saída
 
 Use a alça do nó para arrastar ou mova-o com as setas do teclado. **Organizar automaticamente** recalcula a disposição. **Publicar versão** salva as posições dessa versão junto com a definição. O arquivo [triagem-visual.json](examples/triagem-visual.json) combina recorte por canal, fork/join e repetição. Cole o conteúdo em **Workflows → Publicar JSON** e inicie com `{"canal":"expresso"}`, `{"canal":"normal"}` ou outro valor para usar o padrão.
 
-Em **Projetos**, cadastre um projeto e crie workflows a partir dele. Em definições existentes, use **Alterar projeto**. A associação é pelo nome do workflow e vale para todas as suas versões. As definições sem associação aparecem em **Sem projeto**. Projetos organizam a lista. Permissões e configuração de execução continuam globais nesta versão.
+Em **Projetos**, cadastre um projeto e crie workflows a partir dele. Em definições existentes, use **Alterar projeto**. A associação é pelo nome do workflow e vale para todas as suas versões. As definições sem associação aparecem em **Sem projeto**. Projetos organizam a lista e são compartilhados entre os ambientes.
+
+### Ambientes e promoção
+
+**Desenvolvimento** e **Sandbox** executam workflows com integrações próprias. Para promover uma versão a **Produção**, um administrador confere as integrações de destino e confirma os testes, inclusive os realizados fora do Batuta. As versões de produção ficam protegidas contra sobrescrita, arquivamento e exclusão. Disparos sem versão continuam apontando para a produção atual quando uma nova versão de teste é publicada.
+
+Consulte [Ambientes de workflow / Workflow environments](docs/workflow-environments.md) para configurar credenciais, adotar workflows existentes, promover e restaurar versões.
 
 Os workflows nativos têm versões imutáveis. O console valida rascunhos sem publicar, lista o histórico e compara metadados, dependências e etapas entre versões. Dependências em `after` formam o grafo, `afterAny` atende a `EXCLUSIVE_JOIN`, e etapas independentes podem rodar em paralelo. Entradas e saídas podem referenciar `${workflow.input.pedido}`, `${workflow.variables.nome}`, `${reservar.output.reservado}` e índices como `${workflow.input.items[0].id}`. Um placeholder que ocupa todo o campo conserva seu tipo JSON.
 
@@ -110,9 +115,9 @@ Em **Execuções**, abra a execução e use **Reiniciar**. Mantenha os parâmetr
 
 ### Concorrência de execuções
 
-Na página da definição, **Concorrência de execuções** permite limitar disparos independentes do mesmo workflow. O limite vale para todas as versões. Ao atingir o limite, os novos disparos ficam em **Na fila** e entram por ordem de chegada ao liberar vaga. Execuções pausadas ocupam uma vaga. A vaga de uma execução inclui as subexecuções iniciadas por ela. O timeout do workflow começa quando ele sai da fila. O valor zero libera os disparos.
+Na página da definição, **Concorrência de execuções** permite limitar disparos independentes do mesmo workflow. O limite é comum a todas as versões e as vagas são contadas separadamente por ambiente. Ao atingir o limite, os novos disparos ficam em **Na fila** e entram por ordem de chegada ao liberar vaga. Execuções pausadas ocupam uma vaga. A vaga de uma execução inclui as subexecuções iniciadas por ela. O timeout do workflow começa quando ele sai da fila. O valor zero libera os disparos.
 
-A API `GET /api/workflows/{nome}/concurrency` retorna o limite e as contagens de ativas e em fila. Use `PUT` na mesma rota com `{"limit": 1}` para alterar, sem publicar uma versão nova. O limite e a fila são persistidos no armazenamento configurado. No PostgreSQL, as réplicas aplicam o limite na mesma transação que controla as execuções.
+A API `GET /api/workflows/{nome}/concurrency` retorna o limite e as contagens de ativas e em fila. Use `PUT` na mesma rota com `{"limit": 1}` para alterar, sem publicar uma versão nova. Quando há produção, inclua também `confirmProductionVersion` com a versão de produção atual. O limite e a fila são persistidos no armazenamento configurado. No PostgreSQL, as réplicas aplicam o limite na mesma transação que controla as execuções.
 
 ### Escala do grafo
 
@@ -195,7 +200,7 @@ Por padrão, uma réplica persiste snapshots no volume Docker `data`. Preserve o
 - **Payloads** podem ser enviados como JSON de até 16 MiB e referenciados por `{"$payload":"<id>"}`. A instalação com volume local usa o diretório `payloads` ao lado do snapshot. Para réplicas PostgreSQL, aponte `BATUTA_PAYLOAD_DIR` para um volume compartilhado se quiser habilitar blobs. Workers baixam apenas referências contidas na tarefa cujo lease possuem. Preserve esse diretório junto com o backup do estado.
 - [Métricas de transações e travas do PostgreSQL / PostgreSQL transaction and lock metrics](docs/postgres-revision.md)
 - **Observabilidade** expõe `GET /healthz` para liveness e `GET /readyz` para prontidão do armazenamento. `GET /api/health` inclui a versão e a revisão. Configure o Prometheus para coletar `GET /metrics` usando o Bearer dedicado `BATUTA_METRICS_TOKEN`. A rota anterior `/api/metrics` ainda aceita o token administrativo.
-- **Identidade** pode usar um cliente confidencial de um provedor OIDC para autenticar o console. A sessão dá acesso de administrador ou consulta conforme os grupos e sujeitos configurados. Consulte o [guia de integração](https://oss.trustcode.me/pt/batuta/integration/).
+- **Identidade** pode usar um cliente confidencial de um provedor OIDC para autenticar o console. A sessão dá acesso de administrador, desenvolvedor ou consulta conforme os grupos e sujeitos configurados. Consulte o [guia de integração](https://oss.trustcode.me/pt/batuta/integration/).
 
 ### Iniciar e continuar um workflow por webhook
 
@@ -218,7 +223,7 @@ Use uma chave `Idempotency-Key` nova para cada evento lógico, inclusive a cada 
 
 ## API nativa e SDK
 
-A aplicação oferece [OpenAPI](engine/openapi.json), também disponível autenticado em `GET /api/openapi.json`. A API usa tokens Bearer conforme o tipo de cliente. O console pode usar a sessão OIDC com acesso administrativo ou somente leitura.
+A aplicação oferece [OpenAPI](engine/openapi.json), também disponível autenticado em `GET /api/openapi.json`. A API usa tokens Bearer conforme o tipo de cliente. O console pode usar a sessão OIDC com papel de administrador, desenvolvedor ou consulta.
 
 | Rota | Uso |
 | --- | --- |
@@ -229,6 +234,7 @@ A aplicação oferece [OpenAPI](engine/openapi.json), também disponível autent
 | `GET /api/workflows/{nome}/versions` | Lista versões ativas e arquivadas. |
 | `GET /api/workflows/{nome}/diff?from=1&to=2` | Compara metadados, etapas e ordem. |
 | `PUT /api/workflows/{nome}/{versao}` | Publica uma definição Batuta. |
+| `POST /api/workflows/{nome}/{versao}/promote` | Promove a versão com confirmação administrativa e registro dos testes. |
 | `POST /api/workflows/{nome}/{versao}/start` | Inicia execução com entrada, correlação, prioridade e mapa de domínios. |
 | `GET /api/runs/{id}` | Retorna execução, tentativas, logs e resultados. |
 | `POST /api/runs/{id}/restart` | [Reinicia a execução](docs/restart.md) na mesma versão, com os parâmetros originais ou editados. |
@@ -244,7 +250,7 @@ A aplicação oferece [OpenAPI](engine/openapi.json), também disponível autent
 | `GET /api/events/executions/search` | Pagina ações por handler, evento e status. |
 | `GET /api/audit` | Consulta operações administrativas por ator, ação, alvo e horário. |
 | `GET /api/runs/{id}/history` | Pagina a linha do tempo da execução. |
-| `POST /api/worker-credentials` | Emite uma credencial com filas, domínios e prazo de validade. |
+| `POST /api/worker-credentials` | Emite uma credencial com ambiente, filas, domínios e prazo de validade. |
 | `POST /api/worker-credentials/{id}/revoke` | Revoga uma credencial de worker. |
 | `GET /api/runs/{id}/worker-logs` | Pagina os logs de todas as tentativas da execução, do mais recente ao mais antigo. |
 | `GET /api/task-attempts/{id}/logs` | Pagina os logs de uma tentativa. |

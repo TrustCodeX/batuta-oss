@@ -24,6 +24,7 @@ type natsConfig struct {
 }
 
 type eventBridge struct {
+	environment     string
 	connection      *nats.Conn
 	stream          jetstream.JetStream
 	consumer        jetstream.Consumer
@@ -124,7 +125,7 @@ func (bridge *eventBridge) subscribe(ctx context.Context, store *Store) error {
 			key = fmt.Sprint(meta.Sequence.Stream)
 		}
 		event.ID = fingerprint([]string{meta.Stream, message.Subject(), key})
-		event.Origin, event.Source = "", "nats"
+		event.Origin, event.Source, event.Environment = "", "nats", bridge.environment
 		err = store.update(func(s *State) error {
 			now := time.Now().UTC()
 			_, created, err := s.publishEvent(event, now)
