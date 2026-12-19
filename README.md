@@ -1,10 +1,12 @@
 # Batuta
 
+[Capacidade medida / Measured capacity](docs/capacity.md) · [Exclusão de versões / Version deletion](docs/workflow-deletions.md)
+
 [Extensões e configuração / Extensions and settings](docs/extensions.md) · [Observabilidade / Observability](docs/observability.md)
 
 Motor de workflows e decisões de negócio. O motor é escrito em Go e o console web é empacotado em uma imagem independente. O Batuta usa a API do Conductor como referência e tem código, armazenamento e releases próprios.
 
-Veja a [documentação em português](https://oss.trustcode.me/pt/batuta/) e [em inglês](https://oss.trustcode.me/en/batuta/). Para instalar as imagens oficiais, use o [pacote Docker Compose da v0.26.6](https://oss.trustcode.me/downloads/batuta-self-host-v0.26.6.tar.gz). O guia abaixo compila o código localmente.
+Veja a [documentação em português](https://oss.trustcode.me/pt/batuta/) e [em inglês](https://oss.trustcode.me/en/batuta/). Para instalar as imagens oficiais, use o [pacote Docker Compose da versão publicada](https://github.com/TrustCodeX/batuta-oss/releases/latest). O guia abaixo compila o código localmente.
 
 Em **Workers → Configurar fila**, administradores podem selecionar HTTP ou JetStream por fila e domínio sem reiniciar o motor. Consulte os [perfis de conexão e o passo a passo](docs/worker-notifications.md#português).
 
