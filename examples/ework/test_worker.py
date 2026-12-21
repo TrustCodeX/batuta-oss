@@ -27,6 +27,15 @@ class Gateway(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worker.origin(url)
 
+    @patch("worker.HTTP")
+    def test_requests_share_one_client(self, http):
+        http.open.return_value.__enter__.return_value.read.return_value = b"{}"
+        with patch("worker.build_opener") as build:
+            worker.request("https://gateway.example/x", "key")
+            worker.request("https://gateway.example/x", "key", {"to": "alias@example.org"})
+        self.assertEqual(http.open.call_count, 2)
+        build.assert_not_called()
+
 
 @unittest.skipUnless(os.getenv("BATUTA_TEST_ENGINE"), "set BATUTA_TEST_ENGINE")
 class Integration(unittest.TestCase):

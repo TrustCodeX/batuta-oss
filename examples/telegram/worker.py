@@ -49,13 +49,18 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# One client for the whole process. Building it loads every CA certificate, and an
+# unused one waits for the garbage collector, which does not see OpenSSL's memory.
+HTTP = build_opener(NoRedirect)
+
+
 def post(url, body, token=None):
     headers = {"Content-Type": "application/json",
                "User-Agent": "Batuta-Telegram/1.0 (+https://github.com/TrustCodeX/batuta-oss)"}
     if token:
         headers["Authorization"] = "Bearer " + token
     req = Request(url, data=json.dumps(body).encode(), headers=headers)
-    with build_opener(NoRedirect).open(req, timeout=8) as res:
+    with HTTP.open(req, timeout=8) as res:
         return json.loads(res.read(16 << 20) or b"{}")
 
 

@@ -25,15 +25,25 @@ def click(data, actor=USER):
 
 
 class Unit(unittest.TestCase):
-    @patch("worker.build_opener")
-    def test_client_identity(self, opener):
-        opener.return_value.open.return_value.__enter__.return_value.read.return_value = b"{}"
+    @patch("worker.HTTP")
+    def test_client_identity(self, http):
+        http.open.return_value.__enter__.return_value.read.return_value = b"{}"
         w = Worker("https://engine", "token", BOT)
         w.exchange("claim")
-        request = opener.return_value.open.call_args.args[0]
+        request = http.open.call_args.args[0]
         self.assertTrue(request.get_header("User-agent").startswith("Batuta-Telegram/"))
         self.assertNotIn(BOT, request.get_header("User-agent"))
         self.assertEqual(request.get_header("Authorization"), "Bearer token")
+
+    @patch("worker.HTTP")
+    def test_requests_share_one_client(self, http):
+        http.open.return_value.__enter__.return_value.read.return_value = b"{}"
+        w = Worker("https://engine", "token", BOT)
+        with patch("worker.build_opener") as build:
+            w.exchange("claim")
+            w.exchange("claim")
+        self.assertEqual(http.open.call_count, 2)
+        build.assert_not_called()
 
     def test_transport(self):
         for address in ["http://public.example", "https://user@host", "https://host/path"]:
