@@ -49,6 +49,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# One client for the whole process. Building it loads every CA certificate, and an
+# unused one waits for the garbage collector, which does not see OpenSSL's memory.
+HTTP = build_opener(NoRedirect)
+
+
 def origin(value):
     u = urlsplit(value)
     local = u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1")
@@ -67,7 +72,7 @@ def request(url, token, body=None, *, idempotency=None):
         "User-Agent": "Batuta-EWork/1.0 (+https://github.com/TrustCodeX/batuta-oss)"})
     if idempotency:
         req.add_header("Idempotency-Key", idempotency)
-    with build_opener(NoRedirect).open(req, timeout=6) as res:
+    with HTTP.open(req, timeout=6) as res:
         return json.loads(res.read(2 << 20) or b"{}")
 
 
