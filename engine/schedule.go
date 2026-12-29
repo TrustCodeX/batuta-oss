@@ -231,7 +231,7 @@ func (a *api) saveSchedule(actor principal, value *Schedule) error {
 	if err := value.updateNext(now); err != nil {
 		return problem(400, err.Error())
 	}
-	return a.store.update(func(s *State) error {
+	return a.store.updateActive(func(s *State) error {
 		definition, ok := s.definition(value.Workflow, value.Version, false)
 		if !ok {
 			return problem(404, "workflow ativo não encontrado")
@@ -266,7 +266,7 @@ func (s *State) recordSchedule(schedule Schedule, scheduled, now time.Time, run 
 }
 
 func (a *api) deleteSchedule(w http.ResponseWriter, r *http.Request) error {
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		name := r.PathValue("name")
 		if _, exists := s.Schedules[name]; exists {
 			delete(s.Schedules, name)

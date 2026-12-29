@@ -199,7 +199,7 @@ func (a *api) putSchema(w http.ResponseWriter, r *http.Request) error {
 	if value.Type != "JSON" || value.Document == nil {
 		return problem(400, "envie um documento JSON Schema")
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		spec, err := s.pinSchema(&value)
 		if err != nil {
 			return problem(400, err.Error())

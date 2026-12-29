@@ -52,7 +52,7 @@ func (a *api) putProject(w http.ResponseWriter, r *http.Request) error {
 	if len(value.Name) == 0 || len(value.Name) > 160 || len(value.Description) > 2000 {
 		return problem(400, "informe um nome de até 160 bytes e uma descrição de até 2000 bytes")
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		if current, exists := s.Projects[id]; exists && current == value {
 			return nil
 		}
@@ -96,7 +96,7 @@ func (a *api) putWorkflowProject(w http.ResponseWriter, r *http.Request) error {
 		return problem(400, "informe project como ID ou uma string vazia para desassociar")
 	}
 	name := r.PathValue("name")
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		if len(s.Definitions[name]) == 0 {
 			return problem(404, "workflow não encontrado")
 		}

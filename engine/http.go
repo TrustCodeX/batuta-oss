@@ -1038,7 +1038,7 @@ func (a *api) trigger(w http.ResponseWriter, r *http.Request) error {
 		return problem(400, "gatilho inválido")
 	}
 	trigger.Name = name
-	err := a.store.update(func(s *State) error {
+	err := a.store.updateActive(func(s *State) error {
 		if _, ok := s.definition(trigger.Workflow, trigger.Version, false); !ok {
 			return problem(404, "workflow ativo não encontrado")
 		}
@@ -1054,7 +1054,7 @@ func (a *api) trigger(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) deleteTrigger(w http.ResponseWriter, r *http.Request) error {
-	err := a.store.update(func(s *State) error {
+	err := a.store.updateActive(func(s *State) error {
 		name := r.PathValue("name")
 		if _, exists := s.Triggers[name]; exists {
 			delete(s.Triggers, name)

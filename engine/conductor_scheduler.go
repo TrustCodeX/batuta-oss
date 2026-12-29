@@ -138,7 +138,7 @@ func (a *api) compatibleSchedulesSearch(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *api) compatibleDeleteSchedule(w http.ResponseWriter, r *http.Request) error {
-	if err := a.store.update(func(s *State) error { delete(s.Schedules, r.PathValue("name")); return nil }); err != nil {
+	if err := a.store.updateActive(func(s *State) error { delete(s.Schedules, r.PathValue("name")); return nil }); err != nil {
 		return err
 	}
 	respond(w, 200, nil)
@@ -169,7 +169,7 @@ func (a *api) compatibleToggleSchedule(w http.ResponseWriter, r *http.Request) e
 	if action != "resume" && action != "pause" {
 		return problem(404, "ação de agendamento desconhecida")
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		return toggleSchedule(s, r.PathValue("name"), action == "resume", r.URL.Query().Get("reason"), time.Now().UTC())
 	}); err != nil {
 		return err
@@ -192,7 +192,7 @@ func (a *api) compatibleBulkSchedules(w http.ResponseWriter, r *http.Request) er
 	}
 	successful := []string{}
 	failed := map[string]string{}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		now := time.Now().UTC()
 		involved := map[string]bool{}
 		for _, name := range names {

@@ -69,7 +69,7 @@ func (a *api) eventHandlers(w http.ResponseWriter, r *http.Request) error {
 			return problem(400, "ação do handler desconhecida ou sem configuração")
 		}
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		if _, ok := s.EventHandlers[handler.Name]; ok && r.Method == http.MethodPost {
 			return problem(409, "handler já cadastrado")
 		}
@@ -84,7 +84,7 @@ func (a *api) eventHandlers(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) deleteEventHandler(w http.ResponseWriter, r *http.Request) error {
-	if err := a.store.update(func(s *State) error { delete(s.EventHandlers, r.PathValue("name")); return nil }); err != nil {
+	if err := a.store.updateActive(func(s *State) error { delete(s.EventHandlers, r.PathValue("name")); return nil }); err != nil {
 		return err
 	}
 	respond(w, 200, nil)

@@ -29,7 +29,7 @@ func (a *api) setQueuePause(w http.ResponseWriter, r *http.Request) error {
 	}
 	key := queueKey(queue, domain)
 	result := Object{"queue": queue, "domain": domain, "paused": *request.Paused}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		before, paused := s.PausedQueues[key]
 		if paused == *request.Paused {
 			if paused {

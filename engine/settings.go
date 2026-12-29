@@ -87,7 +87,7 @@ func (a *api) putSetting(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		item.Value = req.Value
 	}
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		cred, ok := s.WorkerCredentials[req.Credential]
 		if !ok || cred.RevokedAt != nil || !time.Now().Before(cred.ExpiresAt) {
 			return problem(400, "selecione uma credencial de worker ativa")
@@ -118,7 +118,7 @@ func (a *api) deleteSetting(w http.ResponseWriter, r *http.Request) error {
 		return problem(403, "apenas administradores")
 	}
 	id := r.PathValue("id")
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		old, ok := s.Settings[id]
 		if !ok {
 			return problem(404, "configuração inexistente")

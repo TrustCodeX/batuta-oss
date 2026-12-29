@@ -128,7 +128,7 @@ func (a *api) putWebhook(w http.ResponseWriter, r *http.Request) error {
 		return problem(400, "nome ou evento do webhook inválido")
 	}
 	var response Object
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		value, exists := s.Webhooks[name]
 		if exists && integrationEnvironment(value.Environment) != integrationEnvironment(input.Environment) {
 			return problem(409, "crie outro webhook para este ambiente")
@@ -156,7 +156,7 @@ func (a *api) putWebhook(w http.ResponseWriter, r *http.Request) error {
 
 func (a *api) rotateWebhook(w http.ResponseWriter, r *http.Request) error {
 	var response Object
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		name := r.PathValue("name")
 		value, ok := s.Webhooks[name]
 		if !ok {
@@ -177,7 +177,7 @@ func (a *api) rotateWebhook(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *api) deleteWebhook(w http.ResponseWriter, r *http.Request) error {
-	if err := a.store.update(func(s *State) error {
+	if err := a.store.updateActive(func(s *State) error {
 		name := r.PathValue("name")
 		if _, exists := s.Webhooks[name]; exists {
 			delete(s.Webhooks, name)
