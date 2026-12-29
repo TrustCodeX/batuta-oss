@@ -199,7 +199,7 @@ func (a *api) externalHook(w http.ResponseWriter, r *http.Request) error {
 	hashed := hookSecret(strings.TrimPrefix(authorization, "Bearer "))
 	name := r.PathValue("name")
 	// Read authorization before parsing payloads from unauthenticated callers.
-	authorizationCheck, err := a.store.read(func(s *State) any {
+	authorizationCheck, err := a.store.readActive(func(s *State) any {
 		hook := s.Webhooks[name]
 		return hook.Enabled && secretEqual(hashed, hook.SecretHash)
 	})
@@ -223,7 +223,7 @@ func (a *api) externalHook(w http.ResponseWriter, r *http.Request) error {
 	}
 	var event Event
 	var created bool
-	if err = a.store.update(func(s *State) error {
+	if err = a.store.updateActive(func(s *State) error {
 		hook := s.Webhooks[name]
 		if !hook.Enabled || !secretEqual(hashed, hook.SecretHash) {
 			return problem(401, "credencial de webhook inválida")
