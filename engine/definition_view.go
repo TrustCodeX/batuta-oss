@@ -25,7 +25,7 @@ type workflowChange struct {
 }
 
 func (a *api) workflowVersions(w http.ResponseWriter, r *http.Request) error {
-	return a.showActive(w, func(s *State) any {
+	return a.showWorkflow(w, r, func(s *State) any {
 		name := r.PathValue("name")
 		versions := s.Definitions[name]
 		if len(versions) == 0 {
@@ -149,7 +149,7 @@ func (a *api) workflowDiff(w http.ResponseWriter, r *http.Request) error {
 	}
 	var previous, current Definition
 	var foundFrom, foundTo bool
-	_, err = a.store.read(func(s *State) any {
+	_, err = a.store.readRecords(r.Context(), workflowRecords, name, func(s *State) any {
 		previous, foundFrom = s.definition(name, from, true)
 		current, foundTo = s.definition(name, to, true)
 		return nil

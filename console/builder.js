@@ -243,7 +243,7 @@ export function showBuilder(root, source, ui, nextVersion, projects = [], workfl
 
   root.innerHTML = head(source ? "Editar workflow" : "Criar workflow",
     "Clique em uma etapa para editar ou use o + no diagrama para escolher a próxima ação.",
-    '<a class="button" href="#/workflows">Voltar</a>' + button("Validar", "validate") + button("Publicar versão", "publish", "primary")) +
+    '<a class="button" href="' + escape(ui.catalogReturn) + '">Voltar</a>' + button("Validar", "validate") + button("Publicar versão", "publish", "primary")) +
     '<div id="builder-error" class="form-error" role="alert" hidden></div>' +
     '<div class="builder-layout" data-builder-view="' + (source ? "diagram" : "workflow") + '">' +
     '<div class="builder-views" role="group" aria-label="Áreas do editor">' +

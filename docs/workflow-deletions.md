@@ -4,11 +4,10 @@
 
 Versões promovidas para produção são protegidas contra exclusão.
 
-Na página **Workflows**, filtre pelo nome ou ambiente, marque as versões arquivadas e
-escolha **Excluir selecionadas**. Confira os nomes e números no diálogo antes
-de confirmar. **Selecionar arquivadas visíveis** seleciona até 100 versões
-do filtro atual. Ao mudar o filtro, a seleção perde as linhas que saíram da
-lista. Para excluir uma só versão, use também **Mais ações → Excluir versão**
+Na página **Workflows**, ative **Arquivadas**, filtre por projeto, nome ou ambiente e
+marque as versões desejadas. Escolha **Excluir selecionadas**. Confira os nomes e números no diálogo antes
+de confirmar. **Selecionar arquivadas visíveis** seleciona as versões
+elegíveis da página atual. Mudar a página ou o filtro limpa a seleção. Para excluir uma só versão, use também **Mais ações → Excluir versão**
 nos detalhes. A operação exige acesso administrativo.
 
 O status passa a **Excluindo**. Você pode fechar a aba. Em **Exportações
@@ -22,10 +21,10 @@ agendamentos e gatilhos antes de reenviar pedidos protegidos.
 
 Versions promoted to production are protected against deletion.
 
-On **Workflows**, filter by name or environment, select archived versions and choose
+On **Workflows**, enable **Arquivadas**, filter by project, name or environment, select versions and choose
 **Excluir selecionadas**. Check the names and versions before confirming.
-Select all applies to up to 100 visible archived versions. Changing the
-filter clears hidden selections. For one archived version you can also
+Select all applies to eligible archived versions on this page. Changing the
+filter or page clears the selection. For one archived version you can also
 use **Mais ações → Excluir versão** on the detail page. Admin access is required.
 
 The status changes to **Excluindo**. You can close the tab. **Exportações

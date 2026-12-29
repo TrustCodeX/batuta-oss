@@ -180,6 +180,7 @@ jobs:
           BATUTA_SMOKE_ARCHIVE=true node tests/conductor-smoke.mjs
           node tests/responsive-smoke.mjs
           node tests/retention-smoke.mjs
+          node tests/catalog-smoke.mjs
           node tests/scale-smoke.mjs
           node tests/console-coverage.cjs "$BATUTA_COVERAGE_DIR" "$RUNNER_TEMP/console.json"
 

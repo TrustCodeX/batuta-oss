@@ -488,8 +488,9 @@ func (a *api) sessionPrincipal(r *http.Request) (principal, error) {
 	}
 	var user principal
 	now := time.Now()
-	_, err = a.store.readActive(func(s *State) any {
-		session, ok := s.ConsoleSessions[cookieDigest(cookie.Value)]
+	key := cookieDigest(cookie.Value)
+	_, err = a.store.readRecords(r.Context(), sessionRecords, key, func(s *State) any {
+		session, ok := s.ConsoleSessions[key]
 		if !ok || !now.Before(session.ExpiresAt) {
 			return nil
 		}
@@ -615,7 +616,7 @@ func viewerCanRead(pattern string) bool {
 		"GET /api/human-tasks", "GET /api/runs/{id}/signals", "GET /api/runs/{id}/signals/{signal}",
 		"GET /api/runs/{id}/changes", "GET /api/runs/{id}/graph", "GET /api/runs/{id}/relations", "GET /api/runs/{id}/tasks", "GET /api/runs/{id}/history", "GET /api/runs/{id}/worker-logs",
 		"GET /api/task-attempts/{id}", "GET /api/task-attempts/{id}/logs", "GET /api/task-attempts/failures",
-		"GET /api/session", "GET /api/overview", "GET /api/projects", "GET /api/workflows", "GET /api/workflows/{name}/{version}",
+		"GET /api/session", "GET /api/overview", "GET /api/workflow-catalog", "GET /api/project-summaries", "GET /api/projects", "GET /api/workflows", "GET /api/workflows/{name}/{version}",
 		"GET /api/workflows/{name}/versions", "GET /api/workflows/{name}/diff", "GET /api/workflows/{name}/concurrency",
 		"GET /api/runs", "GET /api/runs/{id}", "GET /api/workers", "GET /api/queues", "GET /api/queues/{queue}", "GET /api/queues/{queue}/tasks",
 		"GET /api/events", "GET /api/events/executions", "GET /api/events/executions/search",

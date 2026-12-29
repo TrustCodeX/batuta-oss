@@ -18,7 +18,7 @@ LABEL org.opencontainers.image.version=$BATUTA_VERSION org.opencontainers.image.
 COPY nginx-main.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html official-extensions.json /usr/share/nginx/html/
-COPY app.js flow.js builder.js fields.js mapping.js step-test.js nodes.js management.js style.css /tmp/batuta-assets/
+COPY app.js catalog.js flow.js builder.js fields.js mapping.js step-test.js nodes.js management.js style.css /tmp/batuta-assets/
 RUN set -eu; \
     root=/usr/share/nginx/html; \
     cd /tmp/batuta-assets; \

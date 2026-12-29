@@ -115,11 +115,15 @@ try {
   }
   await page.reload();
   const filter = page.getByRole("searchbox", { name: "Filtrar workflows" });
+  await page.getByLabel("Arquivadas", {exact:true}).check();
   await filter.fill(name + "-delete-");
   await page.getByLabel("Selecionar arquivadas visíveis").check();
   await filter.fill(name + "-delete-one");
+  await page.getByLabel("Selecionar " + batch[0] + " · v1", { exact: true }).waitFor();
   await filter.fill(name + "-delete-");
-  assert.equal(await page.locator("[data-select-version]:checked").count(), 1);
+  await page.getByLabel("Selecionar " + batch[1] + " · v1", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-select-version]:checked").count(), 0);
+  await page.getByLabel("Selecionar " + batch[0] + " · v1", { exact: true }).check();
   await page.getByLabel("Selecionar " + batch[1] + " · v1", { exact: true }).check();
   await page.getByRole("button", {name:"Excluir selecionadas"}).click();
   const confirm = page.getByRole("dialog", {name:"Excluir versões arquivadas?"});

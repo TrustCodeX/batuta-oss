@@ -139,7 +139,15 @@ func (s *State) workflowConcurrencyView(name string) concurrencyView {
 
 func (a *api) getWorkflowConcurrency(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("name")
-	return a.show(w, func(s *State) any {
+	if pg := a.store.pg; pg != nil {
+		value, err := pg.catalogConcurrency(r.Context(), name)
+		if err != nil {
+			return err
+		}
+		respond(w, 200, value)
+		return nil
+	}
+	return a.showActive(w, func(s *State) any {
 		if len(s.Definitions[name]) == 0 {
 			return nil
 		}
