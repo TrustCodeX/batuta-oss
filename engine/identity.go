@@ -521,7 +521,7 @@ func (a *api) authLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	secure := strings.HasPrefix(origin, "https://")
 	if cookie, err := r.Cookie(consoleCookieName(secure, false)); err == nil && len(cookie.Value) == 43 {
-		if err := a.store.update(func(s *State) error {
+		if err := a.store.updateActive(func(s *State) error {
 			delete(s.ConsoleSessions, cookieDigest(cookie.Value))
 			return nil
 		}); err != nil {

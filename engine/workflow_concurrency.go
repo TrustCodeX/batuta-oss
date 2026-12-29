@@ -160,7 +160,7 @@ func (a *api) putWorkflowConcurrency(w http.ResponseWriter, r *http.Request) err
 	}
 	name := r.PathValue("name")
 	var view concurrencyView
-	err := a.store.update(func(s *State) error {
+	err := a.store.updateActive(func(s *State) error {
 		if len(s.Definitions[name]) == 0 {
 			return problem(404, "workflow não encontrado")
 		}
