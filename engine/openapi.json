@@ -520,6 +520,274 @@
         "operationId": "getApiOverview"
       }
     },
+    "/api/project-summaries": {
+      "get": {
+        "summary": "Lista projetos com contagem de workflows, sem retornar os nomes dos membros",
+        "operationId": "listProjectSummaries",
+        "tags": [
+          "Projetos"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflow",
+            "in": "query",
+            "description": "Marca o projeto associado a este workflow com selected=true.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "count"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "selected": {
+                        "type": "boolean",
+                        "default": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflow-catalog": {
+      "get": {
+        "summary": "Lista a última versão ativa de cada ambiente por workflow ou uma linha por versão arquivada",
+        "operationId": "getWorkflowCatalog",
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "admin": []
+          },
+          {
+            "consoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "ID do projeto. Use - para listar apenas workflows sem projeto.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "Filtra workflows por ambiente e preserva as colunas dos demais. legacy indica versões sem classificação.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "dev",
+                "sandbox",
+                "legacy"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Trecho do nome, projeto ou descrição, até 512 bytes. A descrição deve corresponder no ambiente filtrado.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "Lista as versões arquivadas por nome e versão decrescente.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Tamanho da página.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Registros a pular.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "total",
+                    "limit",
+                    "offset"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "project",
+                              "versions"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "project": {
+                                "type": "string"
+                              },
+                              "versions": {
+                                "type": "object",
+                                "properties": {
+                                  "production": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  },
+                                  "dev": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  },
+                                  "sandbox": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  },
+                                  "legacy": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "project",
+                              "environment",
+                              "version"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "project": {
+                                "type": "string"
+                              },
+                              "environment": {
+                                "type": "string",
+                                "enum": [
+                                  "production",
+                                  "dev",
+                                  "sandbox",
+                                  "legacy"
+                                ]
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects": {
       "get": {
         "operationId": "listProjects",

@@ -73,7 +73,7 @@ try {
   assert.equal(await menu.getAttribute("aria-expanded"), "false");
 
   const routes = [
-    "projects", "projects/" + project, "workflows", "workflows/new",
+    "overview", "projects", "projects/" + project, "workflows", "workflows/new",
     "workflows/" + name + "/1", "workflows/edit/" + name + "/1",
     "runs", "runs/" + run.id, "runs/" + run.id + "/definition", "decisions",
     "workers", "workers/" + project, "workers/-failures", "workers/-failures/" + project, "events",
@@ -85,9 +85,10 @@ try {
       await open(route);
       await checkWidth(route);
     }
-    await open("workflows");
+    await open("workflows?q=" + name);
     const cell = page.getByRole("row").filter({ hasText: name }).first();
-    assert.equal(await cell.locator(".table-cell-label").first().isVisible(), width < 580);
+    await cell.getByRole("link", { name: "Sem classificação v1 · " + name }).waitFor();
+    assert(await cell.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.equal(await menu.isVisible(), width <= 920);
   }
 

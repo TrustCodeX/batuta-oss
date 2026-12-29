@@ -229,6 +229,8 @@ A aplicação oferece [OpenAPI](engine/openapi.json), também disponível autent
 
 | Rota | Uso |
 | --- | --- |
+| `GET /api/workflow-catalog` | [Catálogo paginado por projeto, ambiente e busca](docs/workflow-environments.md). |
+| `GET /api/project-summaries` | Lista projetos e contagens sem carregar os nomes de todos os membros. |
 | `GET /api/projects` | Lista projetos com seus workflows. |
 | `PUT /api/projects/{id}` | Cria ou atualiza um projeto. |
 | `PUT /api/workflows/{nome}/project` | Associa todas as versões ao projeto informado. Uma string vazia remove a associação. |

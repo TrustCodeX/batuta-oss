@@ -35,6 +35,7 @@ try {
   await page.goto(base);
   await field("Token de acesso").fill(token);
   await button("Entrar").click();
+  await page.locator(".catalog-more summary").click();
   await button("Publicar JSON").click();
   assert.equal(await field("Ambiente").inputValue(), "dev");
   await field("Ambiente").selectOption("sandbox");
@@ -55,10 +56,19 @@ try {
   await promote(5, true);
   await page.goto(base + "/#/workflows");
   await field("Filtrar workflows").fill(name);
-  await field("Filtrar por ambiente").selectOption("production");
-  assert.equal(await page.locator("#definitions tbody tr").count(), 3);
-  await field("Filtrar por ambiente").selectOption("sandbox");
+  await button("Produção").click();
+  const row = page.locator("#definitions tbody tr").filter({ hasText: name });
+  await row.getByRole("link", { name: "Produção v5 · " + name }).waitFor();
   assert.equal(await page.locator("#definitions tbody tr").count(), 1);
+  await row.getByRole("link", { name: "Dev v3 · " + name }).waitFor();
+  await row.getByRole("link", { name: "Sandbox v1 · " + name }).waitFor();
+  await button("Sandbox").click();
+  await row.getByRole("link", { name, exact: true }).click();
+  await page.waitForURL("**/#/workflows/" + name + "/1");
+  await page.getByRole("link", { name: "← Voltar à lista" }).click();
+  await row.waitFor();
+  assert.equal(await field("Filtrar workflows").inputValue(), name);
+  assert.equal(await button("Sandbox").getAttribute("aria-pressed"), "true");
   assert.deepEqual(errors, []);
   console.log("OK: sandbox, promoção, nova versão em dev, restauração e filtros");
 } finally {

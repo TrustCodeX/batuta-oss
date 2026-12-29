@@ -4,6 +4,12 @@
 
 Cada versão tem seu ambiente. **Desenvolvimento** e **Sandbox** executam de verdade. **Simular** continua isolado e usa resultados simulados. A versão atual de **Produção** é a de maior número entre as promovidas. Uma publicação de teste pode ter um número maior sem mudar o destino dos disparos sem versão.
 
+### Catálogo
+
+Em **Workflows**, pesquise um projeto na lateral ou escolha-o no seletor em telas estreitas. A busca principal aceita nome, descrição e projeto. Cada linha mostra a versão ativa mais recente de cada ambiente. Clique no número para abrir a versão exata. O cadeado identifica a produção atual. O filtro por ambiente mantém as outras colunas para comparação. **Voltar à lista** recupera a seleção, a busca e a página. **Visão geral** reúne indicadores e execuções recentes.
+
+`GET /api/workflow-catalog?project=shop&environment=dev&q=pedido&limit=25&offset=0` retorna `items`, `total`, `limit` e `offset`. Cada item contém `name`, `project` e `versions` com os números disponíveis em `dev`, `sandbox`, `production` e `legacy` (sem classificação). Use `project=-` para filtrar os sem projeto e `archived=true` para obter uma linha por versão com `version` e `environment`. A paginação padrão é de 50 registros, com máximo de 200. O console usa 25. `GET /api/project-summaries?workflow=pedido` traz a contagem de nomes por projeto, incluindo arquivados, e marca o projeto do workflow. As rotas de listagem anteriores continuam disponíveis.
+
 ### Da primeira publicação à produção
 
 1. Atualize **todas as réplicas do motor e o console** antes de classificar versões, cadastrar desenvolvedores ou emitir credenciais de teste. Versões antigas do motor desconhecem essas restrições. Evite voltar a uma versão antiga com esses dados já ativos.
@@ -54,6 +60,12 @@ Omita `extensionCredentials` se não houver extensões. Se outra promoção ocor
 ## English
 
 A workflow version belongs to one environment. Development and sandbox support real executions. Simulation still uses mocks. The highest promoted version is the production default, even when a newer test version exists.
+
+### Catalog
+
+In **Workflows**, search the project sidebar or use the project picker on narrow screens. Search by workflow name, description or project. Each row shows the latest active version per environment. Select a version number to open it. The lock marks current production. Environment filters keep the other columns visible for comparison. **Voltar à lista** restores the selection, search and page. **Visão geral** contains metrics and recent runs.
+
+`GET /api/workflow-catalog?project=shop&environment=dev&q=order&limit=25&offset=0` returns `items`, `total`, `limit` and `offset`. Each item contains `name`, `project` and a `versions` map with available numbers for `dev`, `sandbox`, `production` and `legacy` (unclassified). Use `project=-` for unassigned workflows and `archived=true` to list archived versions individually with `version` and `environment`. Pages default to 50 items and allow up to 200. The console requests 25. `GET /api/project-summaries?workflow=order` counts workflow names per project, including archived ones, and marks the selected workflow's project. Existing list endpoints remain available.
 
 ### Publish, promote and restore
 

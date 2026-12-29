@@ -32,6 +32,7 @@ try {
   await admin.page.getByRole("heading", { name: "Workflows", exact: true }).waitFor();
   const session = await admin.page.request.get(base + "/api/session");
   assert.equal((await session.json()).role, "admin");
+  await admin.page.locator(".catalog-more summary").click();
   await admin.page.getByRole("button", { name: "Usar exemplo" }).click();
   const noOrigin = await admin.page.request.post(base + "/api/workflows/oidc-cross-origin/1/start",
     { headers: { Origin: "https://cross-origin.example.test" }, data: {} });

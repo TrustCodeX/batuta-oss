@@ -40,6 +40,7 @@ try {
   await page.getByLabel("Token de acesso").fill(admin);
   await page.getByRole("button", { name: "Entrar" }).click();
   await page.getByRole("heading", { name: "Workflows", exact: true }).waitFor();
+  await page.locator(".catalog-more summary").click();
   await page.getByRole("button", { name: "Usar exemplo" }).click();
   definition = JSON.parse(await page.getByLabel("Definição JSON").inputValue());
   definition.name = name;

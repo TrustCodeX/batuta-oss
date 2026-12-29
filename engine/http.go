@@ -156,6 +156,8 @@ func (a *api) routerWithReporter(report errorReporter) http.Handler {
 		{"POST /api/decisions/preview", a.previewDecision},
 		{decisionEvaluationRoute, a.evaluateDecision},
 		{"GET /api/workflows", a.definitions},
+		{"GET /api/workflow-catalog", a.workflowCatalog},
+		{"GET /api/project-summaries", a.projectSummaries},
 		{"GET /api/workflows/{name}/concurrency", a.getWorkflowConcurrency},
 		{"PUT /api/workflows/{name}/concurrency", a.putWorkflowConcurrency},
 		{"GET /api/projects", a.projects},
@@ -415,7 +417,7 @@ func (a *api) getDefinition(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.showActive(w, func(s *State) any {
+	return a.showWorkflow(w, r, func(s *State) any {
 		d, ok := s.definition(r.PathValue("name"), v, true)
 		if !ok {
 			return nil
