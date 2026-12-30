@@ -246,3 +246,35 @@ func checkJetStreamBridge(t *testing.T, env string) {
 		}
 	}
 }
+
+func TestPostgresWebhookSkipsFinishedHistory(t *testing.T) {
+	db, dsn := notificationDB(t)
+	s, err := openPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	router := (&api{s, testAdmin, testWorker}).router()
+	call(t, router, "PUT", "/api/workflows/entry/1", testAdmin, `{"steps":[{"id":"save","type":"SET","input":{"ok":true}}]}`, 201)
+	call(t, router, "PUT", "/api/triggers/entry", testAdmin, `{"event":"entry.created","workflow":"entry","version":1,"enabled":true}`, 200)
+	hook := parse[Object](t, call(t, router, "PUT", "/api/webhooks/entry", testAdmin, `{"event":"entry.created","enabled":true}`, 200))
+	// A sentinel that fails Run decoding if either authorization or delivery
+	// reads unrelated completed history. This test owns an isolated schema.
+	if _, err = db.Exec(`INSERT INTO batuta_record(bucket,record_key,payload) VALUES ('runs','old','{"id":"old","status":"COMPLETED","tasks":"sentinel"}')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{202, 200} {
+		req := httptest.NewRequest("POST", "/api/hooks/entry", strings.NewReader(`{"value":42}`))
+		req.Header.Set("Authorization", "Bearer "+hook["secret"].(string))
+		req.Header.Set("Idempotency-Key", "event-1")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("want %d, got %d: %s", want, res.Code, res.Body)
+		}
+	}
+	var n int
+	if err = db.QueryRow(`SELECT count(*) FROM batuta_record WHERE bucket='runs' AND record_key<>'old' AND payload->>'status'='COMPLETED'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("completed runs: %d, err: %v", n, err)
+	}
+}
